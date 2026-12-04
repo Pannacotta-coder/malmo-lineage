@@ -23,7 +23,7 @@ abajo y los binarios grandes en el **Release `malmo-v1`**.
 
 Mirrors propios de los 7 repos de cámara/vendor de Moto (los 6 que usa la build +
 `MotoPhotoEditor`), todos en la rama `android-17`:
-[`MotCamera4-sm6375`](https://github.com/Pannacotta-coder/proprietary_vendor_motorola_MotCamera4-sm6375) (APK en su release),
+[`MotCamera4-sm6375`](https://github.com/Pannacotta-coder/proprietary_vendor_motorola_MotCamera4-sm6375) (solo makefiles; APK upstream),
 [`MotCamera-common`](https://github.com/Pannacotta-coder/proprietary_vendor_motorola_MotCamera-common),
 [`MotCamera3AI-sm6375`](https://github.com/Pannacotta-coder/proprietary_vendor_motorola_MotCamera3AI-sm6375),
 [`MotCameraAI-common`](https://github.com/Pannacotta-coder/proprietary_vendor_motorola_MotCameraAI-common),
@@ -37,7 +37,7 @@ La rama `lineage-24.0-malmo` del fork de `frameworks/base` lleva el port del Sys
 Los mirrors son copias de trabajo (rama `android-17`) de los repos de
 [gitlab.com/Deivid21](https://gitlab.com/Deivid21). `MotCamera4-sm6375` es multi-dispositivo y
 pesa ~6 GB por los APK de 15 móviles: el repo de GitHub lleva solo los makefiles (lo que
-necesita malmo) y los APK están partidos en el release `motcamera4-apks` de ese repo.
+necesita malmo) y los APK se quedan en el upstream de GitLab (no se publican).
 
 ## Release `malmo-v1`
 
