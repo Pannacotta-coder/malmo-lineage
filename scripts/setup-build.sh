@@ -17,7 +17,9 @@ mkdir -p "$TREE"
 cd "$TREE"
 
 echo "== repo init (LineageOS 24.0)"
-repo init -u https://github.com/LineageOS/android.git -b lineage-24.0 --git-lfs
+LFS=""
+command -v git-lfs >/dev/null && LFS="--git-lfs"
+repo init -u https://github.com/LineageOS/android.git -b lineage-24.0 $LFS
 
 echo "== manifest de malmo"
 mkdir -p .repo/local_manifests

@@ -12,7 +12,15 @@ trap 'rm -rf "$TMP"' EXIT
 [ -d "$TOP/device/motorola/malmo" ] || {
     echo "No encuentro $TOP/device/motorola/malmo (define TOP=...)" >&2; exit 1; }
 
-bajar() { gh release download "$TAG" --repo "$REPO" --pattern "$1" --clobber -D "$TMP"; }
+bajar() {
+    local name=$1
+    if command -v gh >/dev/null; then
+        gh release download "$TAG" --repo "$REPO" --pattern "$name" --clobber -D "$TMP"
+    else
+        curl -L --fail -o "$TMP/$name" \
+            "https://github.com/$REPO/releases/download/$TAG/$name"
+    fi
+}
 
 echo "== Blobs del vendor (~1.2 GB)"
 bajar vendor-proprietary.tar.gz
