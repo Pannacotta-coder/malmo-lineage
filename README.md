@@ -53,22 +53,36 @@ Descarga y coloca todo automáticamente:
 
 ## Compilar
 
+El manifest que se usa es **`local_manifests/malmo.xml`** (un solo fichero: dispositivo,
+vendor, HAL de Sedona61, cámara y Dolby). Clona primero este repo y luego el árbol:
+
 ```bash
+git clone https://github.com/Pannacotta-coder/malmo-lineage.git
 repo init -u https://github.com/LineageOS/android.git -b lineage-24.0 --git-lfs
 mkdir -p .repo/local_manifests
-cp local_manifests/*.xml .repo/local_manifests/
+cp malmo-lineage/local_manifests/malmo.xml .repo/local_manifests/
 repo sync -c -j8
 
-# Binarios del Release (blobs, cámara y kernel prebuilt)
-./scripts/fetch-assets.sh
+# Blobs del vendor, APK de cámara y kernel prebuilt
+./malmo-lineage/scripts/fetch-assets.sh
+```
 
+O todo de una vez con el script de arranque (init + sync + assets):
+
+```bash
+./malmo-lineage/scripts/setup-build.sh          # TREE=~/android/lineage por defecto
+```
+
+Y después:
+
+```bash
 source build/envsetup.sh
 breakfast malmo
 mka bacon
 ```
 
-El script [`scripts/compilar-malmo.sh`](scripts/compilar-malmo.sh) envuelve la build en un
-cgroup con `MemoryHigh` (Soong necesita 12+ GB) y deja los checks de VoLTE/VoWiFi/recovery.
+`scripts/compilar-malmo.sh` envuelve la build en un cgroup con `MemoryHigh` (Soong
+necesita 12+ GB) y deja los checks de VoLTE/VoWiFi/recovery.
 
 ### Kernel
 
@@ -83,8 +97,9 @@ Para compilarlo: [`scripts/build_malmo_oss.sh`](scripts/build_malmo_oss.sh) (usa
 
 ## Qué hay en este repo
 
-- `local_manifests/` — `malmo.xml` (repos propios) y `sedona61-hal.xml` (HAL de Qualcomm
-  SM6375/6.1 de [Motorola-Sedona61](https://github.com/Motorola-Sedona61)).
+- `local_manifests/malmo.xml` — el manifest de build: 23 proyectos (device, vendor,
+  frameworks/base, hardware/motorola, Dolby, cámara de Moto y HAL SM6375/6.1 de
+  [Motorola-Sedona61](https://github.com/Motorola-Sedona61)).
 - `docs/` — bitácora completa: cámara, Dolby, TWRP, códecs, kernel, VoLTE/VoWiFi.
 - `patches/` — parches de `frameworks/base`, Dolby, cámara y CCodec usados en la ROM.
 - `scripts/` — build de la ROM, build del kernel y descarga de assets.
@@ -93,7 +108,7 @@ Para compilarlo: [`scripts/build_malmo_oss.sh`](scripts/build_malmo_oss.sh) (usa
 
 - **No se publican claves de firma.** Compila con tus claves (`vendor/lineage-priv/keys`) o
   con las test keys por defecto.
-- `sedona61-hal.xml` sustituye `hardware/qcom-caf/*` por las versiones 6.1 de Sedona61
-  (`blair` → `QCOM_HARDWARE_VARIANT := sm6375-6.1`); sin él la ROM no arranca en malmo.
+- El HAL de Sedona61 va integrado en `malmo.xml` y sustituye `hardware/qcom-caf/*` por las
+  versiones 6.1 (`blair` → `QCOM_HARDWARE_VARIANT := sm6375-6.1`); sin él la ROM no arranca.
 - El `device tree` incluye `MotoLiveContentDex` (dex del port de LiveContent) y
   `MotoStyleSystemUIOverlay`; el APK de cámara no se versiona (release asset).

@@ -1,70 +1,131 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
   Malmo (Motorola moto g85 5G) — LineageOS 24.0.
-  Copia este fichero y sedona61-hal.xml a .repo/local_manifests/ antes de `repo sync`.
+
+  ESTE es el manifest real de la build: los proyectos que `breakfast malmo` y
+  `mka bacon` necesitan, con las ramas que se usaron para la ROM.
+  Copiar SOLO este fichero a .repo/local_manifests/ (junto al manifest de Lineage).
 -->
 <manifest>
-  <remote name="malmo" fetch="https://github.com/Pannacotta-coder" />
-  <remote name="deivid" fetch="https://gitlab.com/Deivid21" />
+  <remote name="malmo"  fetch="https://github.com/Pannacotta-coder" />
+  <remote name="sedona" fetch="https://github.com/Motorola-Sedona61/" />
 
-  <!-- Device tree (incluye MotoLiveContentDex, MotoStyleSystemUIOverlay, camera5) -->
+  <!-- ===================== Arbol del dispositivo ===================== -->
   <project name="android_device_motorola_malmo"
            path="device/motorola/malmo"
-           remote="malmo"
-           revision="malmo" />
+           remote="malmo" revision="malmo" />
 
-  <!-- Makefiles del vendor y overlays; los blobs se bajan del Release (ver README) -->
+  <!-- Makefiles del vendor; los blobs (proprietary/) se bajan del release -->
   <project name="android_vendor_motorola_malmo"
            path="vendor/motorola/malmo"
-           remote="malmo"
-           revision="malmo" />
+           remote="malmo" revision="malmo" />
 
-  <!-- hardware/motorola con MotoActions/BackTap y sepolicy de malmo -->
+  <!-- hardware/motorola con MotoActions/BackTap, sensores y sepolicy de malmo -->
   <remove-project name="LineageOS/android_hardware_motorola" />
   <project name="android_hardware_motorola"
            path="hardware/motorola"
-           remote="malmo"
-           revision="lineage-24.0-malmo" />
+           remote="malmo" revision="lineage-24.0-malmo" />
 
-  <!-- Dolby Atmos: HAL y app de control -->
+  <!-- frameworks/base con el port de SystemUI de Moto (chips LiveContent, UDFPS) -->
+  <remove-project name="LineageOS/android_frameworks_base" />
+  <project name="android_frameworks_base"
+           path="frameworks/base"
+           remote="malmo" revision="lineage-24.0-malmo" />
+
+  <!-- Dolby Atmos: HAL + app de control -->
   <project name="hardware_dolby"
            path="hardware/dolby"
-           remote="malmo"
-           revision="moto-A17" />
+           remote="malmo" revision="moto-A17" />
   <project name="packages_apps_DolbyUI"
            path="packages/apps/DolbyUI"
-           remote="malmo"
-           revision="main" />
+           remote="malmo" revision="main" />
 
-  <!-- Camara de Moto: repos multi-dispositivo de Deivid21 (se usan tal cual).
-       MotCamera4-sm6375 pesa ~6 GB porque trae los APK de 15 dispositivos. -->
+  <!-- ===================== Vendor de camara de Moto ===================== -->
+  <!-- MotCamera4 trae solo makefiles: los APK (3 GB, 15 dispositivos) estan en
+       su release motcamera4-apks; malmo no los usa (lleva Moto Camera 5). -->
   <project name="proprietary_vendor_motorola_MotCamera4-sm6375"
            path="vendor/motorola/MotCamera4-sm6375"
-           remote="deivid" revision="android-17" />
+           remote="malmo" revision="android-17" />
   <project name="proprietary_vendor_motorola_MotCamera-common"
            path="vendor/motorola/MotCamera-common"
-           remote="deivid" revision="android-17" />
+           remote="malmo" revision="android-17" />
   <project name="proprietary_vendor_motorola_MotCamera3AI-sm6375"
            path="vendor/motorola/MotCamera3AI-sm6375"
-           remote="deivid" revision="android-17" />
+           remote="malmo" revision="android-17" />
   <project name="proprietary_vendor_motorola_MotCameraAI-common"
            path="vendor/motorola/MotCameraAI-common"
-           remote="deivid" revision="android-17" />
+           remote="malmo" revision="android-17" />
   <project name="proprietary_vendor_motorola_MotoSignatureApp"
            path="vendor/motorola/MotoSignatureApp"
-           remote="deivid" revision="android-17" />
+           remote="malmo" revision="android-17" />
   <project name="proprietary_vendor_motorola_MotorolaSettingsProvider"
            path="vendor/motorola/MotorolaSettingsProvider"
-           remote="deivid" revision="android-17" />
-  <project name="proprietary_vendor_motorola_MotoPhotoEditor"
-           path="vendor/motorola/MotoPhotoEditor"
-           remote="deivid" revision="android-17" />
+           remote="malmo" revision="android-17" />
 
-  <!-- Kernel: la ROM usa el prebuilt de device/motorola/malmo-kernel (Release).
-       Descomenta solo si quieres el source dentro del arbol:
+  <!-- ============ HAL de Qualcomm SM6375 / kernel 6.1 (Sedona61) ============ -->
+  <!-- qcom-caf/common mapea blair -> QCOM_HARDWARE_VARIANT := sm6375-6.1 -->
+  <remove-project path="hardware/qcom-caf/common" optional="true" />
+  <project name="android_hardware_qcom_common"
+           path="hardware/qcom-caf/common"
+           remote="sedona" revision="refs/heads/lineage-24.0-6.1">
+    <linkfile src="os_pickup_aosp.mk" dest="hardware/qcom/Android.mk" />
+    <linkfile src="os_pickup_sepolicy_vndr.mk" dest="device/qcom/sepolicy_vndr/SEPolicy.mk" />
+    <linkfile src="os_pickup_qssi.bp" dest="hardware/qcom-caf/msm8953/Android.bp" />
+    <linkfile src="os_pickup_qssi.bp" dest="hardware/qcom-caf/sdm660/Android.bp" />
+    <linkfile src="os_pickup_qssi.bp" dest="hardware/qcom-caf/sm8150/Android.bp" />
+    <linkfile src="os_pickup_qssi.bp" dest="hardware/qcom-caf/sm8250/Android.bp" />
+    <linkfile src="os_pickup_qssi.bp" dest="hardware/qcom-caf/sm8350/Android.bp" />
+    <linkfile src="os_pickup_qssi.bp" dest="hardware/qcom-caf/sm8450/Android.bp" />
+    <linkfile src="os_pickup_qssi.bp" dest="hardware/qcom-caf/sm8450-6.6/Android.bp" />
+    <linkfile src="os_pickup_qssi.bp" dest="hardware/qcom-caf/sm8550/Android.bp" />
+    <linkfile src="os_pickup_qssi.bp" dest="hardware/qcom-caf/sm8650/Android.bp" />
+    <linkfile src="os_pickup_qssi.bp" dest="hardware/qcom-caf/sm8750/Android.bp" />
+    <linkfile src="os_pickup_qssi.bp" dest="hardware/qcom-caf/sm8850/Android.bp" />
+    <linkfile src="os_pickup_qssi.bp" dest="hardware/qcom-caf/sm6375-6.1/Android.bp" />
+  </project>
+
+  <!-- Servicios comunes adaptados a 6.1 (health-service.qti y thermal-service.qti) -->
+  <remove-project path="hardware/qcom-caf/bootctrl" optional="true" />
+  <project name="android_hardware_qcom_bootctrl"
+           path="hardware/qcom-caf/bootctrl"
+           remote="sedona" revision="refs/heads/lineage-24.0-6.1" />
+  <remove-project path="hardware/qcom-caf/thermal" optional="true" />
+  <project name="android_hardware_qcom_thermal"
+           path="hardware/qcom-caf/thermal"
+           remote="sedona" revision="refs/heads/lineage-24.0-6.1" />
+  <remove-project path="vendor/qcom/opensource/healthd-ext" optional="true" />
+  <project name="android_vendor_qcom_opensource_healthd-ext"
+           path="vendor/qcom/opensource/healthd-ext"
+           remote="sedona" revision="refs/heads/lineage-24.0-6.1" />
+
+  <!-- hardware/qcom-caf/sm6375-6.1 -->
+  <project name="android_hardware_qcom_display"
+           path="hardware/qcom-caf/sm6375-6.1/display"
+           remote="sedona" revision="refs/heads/lineage-24.0-6.1" />
+  <project name="android_hardware_qcom_audio_ar"
+           path="hardware/qcom-caf/sm6375-6.1/audio/primary-hal"
+           remote="sedona" revision="refs/heads/lineage-24.0-6.1" />
+  <project name="android_vendor_qcom_opensource_arpal_lx"
+           path="hardware/qcom-caf/sm6375-6.1/audio/pal"
+           remote="sedona" revision="refs/heads/lineage-24.0-6.1" />
+  <project name="android_vendor_qcom_opensource_agm"
+           path="hardware/qcom-caf/sm6375-6.1/audio/agm"
+           remote="sedona" revision="refs/heads/lineage-24.0-6.1" />
+  <project name="android_vendor_qcom_opensource_audioreach_graphservices"
+           path="hardware/qcom-caf/sm6375-6.1/audio/graphservices"
+           remote="sedona" revision="refs/heads/lineage-24.0-6.1" />
+  <project name="android_vendor_qcom_opensource_data_ipa_cfg_mgr"
+           path="hardware/qcom-caf/sm6375-6.1/data-ipa-cfg-mgr"
+           remote="sedona" revision="refs/heads/lineage-24.0-6.1" />
+  <project name="android_vendor_qcom_opensource_dataipa"
+           path="hardware/qcom-caf/sm6375-6.1/dataipa"
+           remote="sedona" revision="refs/heads/lineage-24.0-6.1" />
+
+  <!-- ===================== Kernel (source, opcional) =====================
+       La ROM usa el prebuilt de device/motorola/malmo-kernel (release malmo-v1).
+       Descomentar solo si quieres el source dentro del arbol:
   <project name="android_kernel_motorola_sm6375"
            path="kernel/motorola/sm6375"
-           remote="malmo"
-           revision="malmo-opt-20261130" />
+           remote="malmo" revision="malmo-opt-20261130" />
   -->
 </manifest>
