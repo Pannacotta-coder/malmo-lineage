@@ -34,10 +34,10 @@ Mirrors propios de los 7 repos de cámara/vendor de Moto (los 6 que usa la build
 La rama `lineage-24.0-malmo` del fork de `frameworks/base` lleva el port del SystemUI de Moto
 (chips LiveContent, barra de estado, UDFPS) que usa la ROM.
 
-Los repos de cámara de Moto (`vendor/motorola/MotCamera4-sm6375`, `MotCamera3AI-sm6375`,
-`MotCamera-common`, `MotCameraAI-common`, `MotoSignatureApp`, `MotorolaSettingsProvider`,
-`MotoPhotoEditor`) se usan **tal cual** desde [gitlab.com/Deivid21](https://gitlab.com/Deivid21)
-(rama `android-17`): `MotCamera4-sm6375` pesa ~6 GB por los APK de 15 dispositivos.
+Los mirrors son copias de trabajo (rama `android-17`) de los repos de
+[gitlab.com/Deivid21](https://gitlab.com/Deivid21). `MotCamera4-sm6375` es multi-dispositivo y
+pesa ~6 GB por los APK de 15 móviles: el repo de GitHub lleva solo los makefiles (lo que
+necesita malmo) y los APK están partidos en el release `motcamera4-apks` de ese repo.
 
 ## Release `malmo-v1`
 
