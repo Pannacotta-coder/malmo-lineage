@@ -21,10 +21,15 @@ abajo y los binarios grandes en el **Release `malmo-v1`**.
 | Utilidades/parches | [`malmo-tools`](https://github.com/Pannacotta-coder/malmo-tools) | `malmo` |
 | Port cámara (Edge 50 Ultra) | [`Edge50ultra-Camera-Port`](https://github.com/Pannacotta-coder/Edge50ultra-Camera-Port) | `malmo` |
 
-Mirrors de los repos de cámara (copia de trabajo, sin historial):
-[`proprietary_vendor_motorola_MotCamera-common`](https://github.com/Pannacotta-coder/proprietary_vendor_motorola_MotCamera-common),
-[`..._MotoSignatureApp`](https://github.com/Pannacotta-coder/proprietary_vendor_motorola_MotoSignatureApp),
-[`..._MotCamera3AI-sm6375`](https://github.com/Pannacotta-coder/proprietary_vendor_motorola_MotCamera3AI-sm6375).
+Mirrors propios de los 7 repos de cámara/vendor de Moto (los 6 que usa la build +
+`MotoPhotoEditor`), todos en la rama `android-17`:
+[`MotCamera4-sm6375`](https://github.com/Pannacotta-coder/proprietary_vendor_motorola_MotCamera4-sm6375) (APK en su release),
+[`MotCamera-common`](https://github.com/Pannacotta-coder/proprietary_vendor_motorola_MotCamera-common),
+[`MotCamera3AI-sm6375`](https://github.com/Pannacotta-coder/proprietary_vendor_motorola_MotCamera3AI-sm6375),
+[`MotCameraAI-common`](https://github.com/Pannacotta-coder/proprietary_vendor_motorola_MotCameraAI-common),
+[`MotoSignatureApp`](https://github.com/Pannacotta-coder/proprietary_vendor_motorola_MotoSignatureApp),
+[`MotorolaSettingsProvider`](https://github.com/Pannacotta-coder/proprietary_vendor_motorola_MotorolaSettingsProvider),
+[`MotoPhotoEditor`](https://github.com/Pannacotta-coder/proprietary_vendor_motorola_MotoPhotoEditor).
 
 La rama `lineage-24.0-malmo` del fork de `frameworks/base` lleva el port del SystemUI de Moto
 (chips LiveContent, barra de estado, UDFPS) que usa la ROM.

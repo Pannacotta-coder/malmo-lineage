@@ -20,8 +20,8 @@
            path="vendor/motorola/malmo"
            remote="malmo" revision="malmo" />
 
-  <!-- hardware/motorola con MotoActions/BackTap, sensores y sepolicy de malmo -->
-  <remove-project name="LineageOS/android_hardware_motorola" />
+  <!-- hardware/motorola con MotoActions/BackTap, sensores y sepolicy de malmo.
+       LineageOS no lo trae en su manifest: solo hay que anadirlo. -->
   <project name="android_hardware_motorola"
            path="hardware/motorola"
            remote="malmo" revision="lineage-24.0-malmo" />
