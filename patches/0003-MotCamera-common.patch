@@ -1,0 +1,27 @@
+From 82dd7df887b2de4334a43923a84cebd4bbbaf3e9 Mon Sep 17 00:00:00 2001
+From: Pannacotta <cesarca0312@gmail.com>
+Date: Sun, 29 Nov 2026 10:47:06 -0600
+Subject: [PATCH] malmo: camera5 common permissions
+
+---
+ motcamera5-common.mk | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/motcamera5-common.mk b/motcamera5-common.mk
+index c20d2a3..ab39da7 100644
+--- a/motcamera5-common.mk
++++ b/motcamera5-common.mk
+@@ -8,8 +8,10 @@ PRODUCT_PACKAGES += \
+     com.motorola.aiservices.maya \
+     com.motorola.camera.ai.colortone \
+     com.motorola.camera.extensions \
++    com.motorola.camera5 \
+     com.motorola.camera5.adobe_scan \
+     com.motorola.camera5.lens \
++    privapp-permissions-com.motorola.camera5 \
+     default-permissions-com.motorola.camera.ai.colortone \
+     deviceowner-configuration-com.motorola.camera5 \
+     feature-com.motorola.camera.stand_mode \
+-- 
+2.56.1
+

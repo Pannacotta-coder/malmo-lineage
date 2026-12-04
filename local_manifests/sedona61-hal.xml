@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  HAL de Qualcomm para SM6375 / kernel 6.1 (TARGET_BOARD_PLATFORM := blair),
+  tomado de https://github.com/Motorola-Sedona61/local_manifests (sedona61.xml).
+  Solo incluye los repos de hardware; NO los árboles/vendor de fogos, rhodep y bangkk.
+  hardware/motorola se queda como está en malmo.xml (lineage-24.0).
+-->
+<manifest>
+  <remote name="sedona61" fetch="https://github.com/Motorola-Sedona61/" />
+
+  <!-- qcom-caf/common: mapea blair -> QCOM_HARDWARE_VARIANT := sm6375-6.1 -->
+  <remove-project path="hardware/qcom-caf/common" optional="true" />
+  <project name="android_hardware_qcom_common" path="hardware/qcom-caf/common" remote="sedona61" revision="refs/heads/lineage-24.0-6.1">
+    <linkfile src="os_pickup_aosp.mk" dest="hardware/qcom/Android.mk" />
+    <linkfile src="os_pickup_sepolicy_vndr.mk" dest="device/qcom/sepolicy_vndr/SEPolicy.mk" />
+    <linkfile src="os_pickup_qssi.bp" dest="hardware/qcom-caf/msm8953/Android.bp" />
+    <linkfile src="os_pickup_qssi.bp" dest="hardware/qcom-caf/sdm660/Android.bp" />
+    <linkfile src="os_pickup_qssi.bp" dest="hardware/qcom-caf/sm8150/Android.bp" />
+    <linkfile src="os_pickup_qssi.bp" dest="hardware/qcom-caf/sm8250/Android.bp" />
+    <linkfile src="os_pickup_qssi.bp" dest="hardware/qcom-caf/sm8350/Android.bp" />
+    <linkfile src="os_pickup_qssi.bp" dest="hardware/qcom-caf/sm8450/Android.bp" />
+    <linkfile src="os_pickup_qssi.bp" dest="hardware/qcom-caf/sm8450-6.6/Android.bp" />
+    <linkfile src="os_pickup_qssi.bp" dest="hardware/qcom-caf/sm8550/Android.bp" />
+    <linkfile src="os_pickup_qssi.bp" dest="hardware/qcom-caf/sm8650/Android.bp" />
+    <linkfile src="os_pickup_qssi.bp" dest="hardware/qcom-caf/sm8750/Android.bp" />
+    <linkfile src="os_pickup_qssi.bp" dest="hardware/qcom-caf/sm8850/Android.bp" />
+    <linkfile src="os_pickup_qssi.bp" dest="hardware/qcom-caf/sm6375-6.1/Android.bp" />
+  </project>
+
+  <!-- Servicios comunes adaptados a 6.1 (malmo usa health-service.qti y thermal-service.qti) -->
+  <remove-project path="hardware/qcom-caf/bootctrl" optional="true" />
+  <project name="android_hardware_qcom_bootctrl" path="hardware/qcom-caf/bootctrl" remote="sedona61" revision="refs/heads/lineage-24.0-6.1" />
+  <remove-project path="hardware/qcom-caf/thermal" optional="true" />
+  <project name="android_hardware_qcom_thermal" path="hardware/qcom-caf/thermal" remote="sedona61" revision="refs/heads/lineage-24.0-6.1" />
+  <remove-project path="vendor/qcom/opensource/healthd-ext" optional="true" />
+  <project name="android_vendor_qcom_opensource_healthd-ext" path="vendor/qcom/opensource/healthd-ext" remote="sedona61" revision="refs/heads/lineage-24.0-6.1" />
+
+  <!-- hardware/qcom-caf/sm6375-6.1 -->
+  <project name="android_hardware_qcom_display" path="hardware/qcom-caf/sm6375-6.1/display" remote="sedona61" revision="refs/heads/lineage-24.0-6.1" />
+  <project name="android_hardware_qcom_audio_ar" path="hardware/qcom-caf/sm6375-6.1/audio/primary-hal" remote="sedona61" revision="refs/heads/lineage-24.0-6.1" />
+  <project name="android_vendor_qcom_opensource_arpal_lx" path="hardware/qcom-caf/sm6375-6.1/audio/pal" remote="sedona61" revision="refs/heads/lineage-24.0-6.1" />
+  <project name="android_vendor_qcom_opensource_agm" path="hardware/qcom-caf/sm6375-6.1/audio/agm" remote="sedona61" revision="refs/heads/lineage-24.0-6.1" />
+  <project name="android_vendor_qcom_opensource_audioreach_graphservices" path="hardware/qcom-caf/sm6375-6.1/audio/graphservices" remote="sedona61" revision="refs/heads/lineage-24.0-6.1" />
+  <project name="android_vendor_qcom_opensource_data_ipa_cfg_mgr" path="hardware/qcom-caf/sm6375-6.1/data-ipa-cfg-mgr" remote="sedona61" revision="refs/heads/lineage-24.0-6.1" />
+  <project name="android_vendor_qcom_opensource_dataipa" path="hardware/qcom-caf/sm6375-6.1/dataipa" remote="sedona61" revision="refs/heads/lineage-24.0-6.1" />
+</manifest>

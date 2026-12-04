@@ -1,0 +1,941 @@
+diff --git a/packages/SystemUI/res/values/lineage_config.xml b/packages/SystemUI/res/values/lineage_config.xml
+index 39a6955a0fc9..6d2994a49676 100644
+--- a/packages/SystemUI/res/values/lineage_config.xml
++++ b/packages/SystemUI/res/values/lineage_config.xml
+@@ -57,6 +57,20 @@
+           <item>4095,0</item>
+     </string-array>
+ 
++    <!-- UDFPS framework dimming: keep the dim layer transparent and only dim while the
++         finger is on the sensor (for devices that enable HBM only during the capture).
++         Requires config_udfpsFrameworkDimming. -->
++    <bool name="config_udfpsDimOnTouch">false</bool>
++
++    <!-- With config_udfpsDimOnTouch: how long the dim lasts after the finger goes down, in ms.
++         0 keeps it until the finger is lifted. Should match how long HBM stays on. -->
++    <integer name="config_udfpsDimOnTouchDurationMs">0</integer>
++
++    <!-- UDFPS fingerprint affordance on the keyguard: when true, the fingerprint icon (device
++         entry icon) is hidden and only fades in while a finger is on the sensor, instead of
++         being visible the whole time the lock screen is showing. -->
++    <bool name="config_udfpsIconOnTouchOnly">false</bool>
++
+     <!-- Doze: does the double tap sensor need a proximity check? -->
+     <bool name="doze_double_tap_proximity_check">false</bool>
+ 
+@@ -79,4 +93,13 @@
+ 
+     <!-- Whether to force notifications to take up the full width of the screen in landscape -->
+     <bool name="config_fullWidthNotificationsInLandscape">false</bool>
++    <!-- Doze: vendor touchscreen gesture sensor (string type) that reports several gestures
++         through one special-trigger sensor, told apart by values[0]. Empty = not used. -->
++    <string name="config_dozeGestureSensorType" translatable="false"></string>
++
++    <!-- Doze: values[0] of config_dozeGestureSensorType for a double tap (wakes the device,
++         honours the double tap setting) and for a finger on the fingerprint sensor area
++         (screen-off / AOD fingerprint unlock). -1 = not reported by the sensor. -->
++    <integer name="config_dozeGestureDoubleTapValue">-1</integer>
++    <integer name="config_dozeGestureFingerDownValue">-1</integer>
+ </resources>
+diff --git a/packages/SystemUI/src/com/android/systemui/biometrics/UdfpsController.java b/packages/SystemUI/src/com/android/systemui/biometrics/UdfpsController.java
+index f189327a0e3e..27f35994037d 100644
+--- a/packages/SystemUI/src/com/android/systemui/biometrics/UdfpsController.java
++++ b/packages/SystemUI/src/com/android/systemui/biometrics/UdfpsController.java
+@@ -152,6 +152,7 @@ public class UdfpsController implements DozeReceiver, Dumpable {
+     private static final long MIN_UNCHANGED_INTERACTION_LOG_INTERVAL = 50;
+ 
+     private final Context mContext;
++    private final UdfpsTouchState mUdfpsTouchState;
+     private final Execution mExecution;
+     private final FingerprintManager mFingerprintManager;
+     @NonNull private final LayoutInflater mInflater;
+@@ -730,7 +731,8 @@ public class UdfpsController implements DozeReceiver, Dumpable {
+             UserActivityNotifier userActivityNotifier,
+             Lazy<WakefulnessLifecycle> wakefulnessLifecycle,
+             MSDLPlayer msdlPlayer,
+-            Lazy<SceneInteractor> sceneInteractorLazy) {
++            Lazy<SceneInteractor> sceneInteractorLazy,
++            @NonNull UdfpsTouchState udfpsTouchState) {
+         mContext = context;
+         mExecution = execution;
+         mVibrator = vibrator;
+@@ -800,6 +802,7 @@ public class UdfpsController implements DozeReceiver, Dumpable {
+                     return Unit.INSTANCE;
+                 });
+         mDeviceEntryFaceAuthInteractor = deviceEntryFaceAuthInteractor;
++        mUdfpsTouchState = udfpsTouchState;
+ 
+         final UdfpsOverlayController mUdfpsOverlayController = new UdfpsOverlayController();
+         mFingerprintManager.setUdfpsOverlayController(mUdfpsOverlayController);
+@@ -1114,6 +1117,10 @@ public class UdfpsController implements DozeReceiver, Dumpable {
+         mFingerprintManager.onPointerDown(requestId, mSensorProps.sensorId, pointerId, x, y,
+                 minor, major, orientation, time, gestureStart, isAod);
+         Trace.endAsyncSection("UdfpsController.e2e.onPointerDown", 0);
++        if (isOptical()) {
++            mOverlay.onFingerDownDim();
++            mUdfpsTouchState.setFingerOnSensor(true);
++        }
+ 
+         final View view = mOverlay.getTouchOverlay();
+         if (isOptical() && view instanceof UdfpsTouchOverlay udfpsView) {
+@@ -1168,9 +1175,13 @@ public class UdfpsController implements DozeReceiver, Dumpable {
+                 for (Callback cb : mCallbacks) {
+                     cb.onFingerUp();
+                 }
++                if (mOverlay != null) {
++                    mOverlay.onFingerUpDim();
++                }
+             }
+         }
+         mOnFingerDown = false;
++        mUdfpsTouchState.setFingerOnSensor(false);
+         unconfigureDisplay(view);
+         cancelAodSendFingerUpAction();
+     }
+diff --git a/packages/SystemUI/src/com/android/systemui/biometrics/UdfpsControllerOverlay.kt b/packages/SystemUI/src/com/android/systemui/biometrics/UdfpsControllerOverlay.kt
+index 5def052bb1ca..8b3df276d72b 100644
+--- a/packages/SystemUI/src/com/android/systemui/biometrics/UdfpsControllerOverlay.kt
++++ b/packages/SystemUI/src/com/android/systemui/biometrics/UdfpsControllerOverlay.kt
+@@ -30,6 +30,7 @@ import android.hardware.fingerprint.FingerprintSensorProperties.TYPE_UDFPS_ULTRA
+ import android.hardware.fingerprint.IUdfpsOverlayControllerCallback
+ import android.os.Build
+ import android.os.RemoteException
++import android.os.SystemProperties
+ import android.os.Trace
+ import android.util.Log
+ import android.util.RotationUtils
+@@ -283,6 +284,48 @@ constructor(
+         return false
+     }
+ 
++    /**
++     * Tells vendor helpers (e.g. the daemon that drives HBM on finger down) whether a UDFPS
++     * operation is on screen, so touches over the sensor area are ignored otherwise.
++     */
++    private fun setUdfpsActiveProp(active: Boolean) {
++        try {
++            SystemProperties.set("sys.udfps.active", if (active) "1" else "0")
++        } catch (e: RuntimeException) {
++            Log.w(TAG, "Unable to set sys.udfps.active", e)
++        }
++    }
++
++    /**
++     * Tells vendor helpers that a finger is on the sensor and this overlay accepted the touch.
++     * Only set from UdfpsController.onFingerDown, which runs only when the overlay handles
++     * touches (not with the shade, QS or bouncer on top, nor without enrolled fingers), so
++     * the helper can light HBM exactly when an authentication is really being attempted.
++     */
++    private var fingerOnSensor = false
++
++    private fun setUdfpsTouchProp(down: Boolean) {
++        if (fingerOnSensor == down) return
++        fingerOnSensor = down
++        try {
++            SystemProperties.set("sys.udfps.touch", if (down) "1" else "0")
++        } catch (e: RuntimeException) {
++            Log.w(TAG, "Unable to set sys.udfps.touch", e)
++        }
++    }
++
++    /** Finger down on the sensor, for touch-only framework dimming. */
++    fun onFingerDownDim() {
++        setUdfpsTouchProp(true)
++        udfpsHelper?.onFingerDown()
++    }
++
++    /** Finger lifted from the sensor, for touch-only framework dimming. */
++    fun onFingerUpDim() {
++        setUdfpsTouchProp(false)
++        udfpsHelper?.onFingerUp()
++    }
++
+     private fun addViewNowOrLater(view: View, animation: UdfpsAnimationViewController<*>?) {
+         udfpsHelper?.addDimLayer()
+         addViewRunnable =
+@@ -292,6 +335,7 @@ constructor(
+                     Log.d(TAG, "adding view=$view")
+                 }
+                 windowManager.addView(view, coreLayoutParams.updateDimensions(animation))
++                setUdfpsActiveProp(true)
+             }
+         if (powerInteractor.detailedWakefulness.value.isAwake()) {
+             // Device is awake, so we add the view immediately.
+@@ -341,7 +385,9 @@ constructor(
+         udfpsDisplayModeProvider.disable(null)
+         if (wasShowing) {
+             udfpsHelper?.removeDimLayer()
++            setUdfpsActiveProp(false)
+         }
++        setUdfpsTouchProp(false)
+         getTouchOverlay()?.apply {
+             if (this.parent != null) {
+                 if (Build.IS_DEBUGGABLE) {
+diff --git a/packages/SystemUI/src/com/android/systemui/biometrics/UdfpsHelper.kt b/packages/SystemUI/src/com/android/systemui/biometrics/UdfpsHelper.kt
+index af069676ce6a..a570fe81a38d 100644
+--- a/packages/SystemUI/src/com/android/systemui/biometrics/UdfpsHelper.kt
++++ b/packages/SystemUI/src/com/android/systemui/biometrics/UdfpsHelper.kt
+@@ -24,6 +24,9 @@ import android.graphics.PixelFormat
+ import android.hardware.biometrics.BiometricRequestConstants.REASON_AUTH_KEYGUARD
+ import android.hardware.biometrics.BiometricRequestConstants.RequestReason
+ import android.hardware.display.DisplayManager
++import android.os.Handler
++import android.os.Looper
++import android.os.SystemProperties
+ import android.util.Log
+ import android.view.Display
+ import android.view.View
+@@ -73,6 +76,38 @@ class UdfpsHelper(
+         }
+     val maxPanelBrightness: Int = brightnessAlphaMap.keys.max()
+ 
++    // Dim only while the finger is down (HBM is only on during the capture).
++    private val dimOnTouch: Boolean = context.resources
++        .getBoolean(com.android.systemui.res.R.bool.config_udfpsDimOnTouch)
++    private val dimOnTouchDurationMs: Long = context.resources
++        .getInteger(com.android.systemui.res.R.integer.config_udfpsDimOnTouchDurationMs).toLong()
++    private val handler = Handler(Looper.getMainLooper())
++    // An HBM pulse is running (from finger down until the dim duration ends).
++    private var fingerDown = false
++    // The dim is actually applied; it can start later than the pulse to wait for HBM.
++    private var dimVisible = false
++    // The overlay was hidden (e.g. successful unlock) while HBM was still on: keep the
++    // dim until the pulse ends so the screen does not flash, then remove the layer.
++    private var pendingRemove = false
++    private val startTouchDim = Runnable {
++        dimVisible = true
++        applyAlphaNow()
++    }
++    private val endTouchDim = Runnable {
++        handler.removeCallbacks(startTouchDim)
++        fingerDown = false
++        dimVisible = false
++        if (pendingRemove) finishRemoveDimLayer() else applyAlphaNow()
++    }
++
++    // Live tuning without rebuilding (both measured from finger down):
++    //   persist.sys.udfps.dim_delay_ms    wait this long before dimming (HBM latency)
++    //   persist.sys.udfps.dim_duration_ms remove the dim at this point (HBM off + latency)
++    private val dimDelayMs: Long
++        get() = SystemProperties.getLong("persist.sys.udfps.dim_delay_ms", 0L).coerceAtLeast(0L)
++    private val dimDurationMs: Long
++        get() = SystemProperties.getLong("persist.sys.udfps.dim_duration_ms", dimOnTouchDurationMs)
++
+     private val dimLayoutParams = WindowManager.LayoutParams(
+         WindowManager.LayoutParams.TYPE_NAVIGATION_BAR_PANEL,
+         0 /* flags are set in computeLayoutParams() */,
+@@ -152,8 +187,29 @@ class UdfpsHelper(
+         val adjustedBrightness =
+             (currentBrightness.coerceIn(minBrightness, maxBrightness) * maxPanelBrightness).toInt()
+ 
+-        val targetAlpha = brightnessAlphaMap[adjustedBrightness]?.div(255.0f)
+-            ?: interpolateAlpha(adjustedBrightness)
++        // Linear model for panels whose HBM is a fixed luminance: the dim must bring HBM back
++        // to the current level, alpha = 1 - coef * brightness / max. Calibrate live with
++        // setprop persist.sys.udfps.dim_coef <coef>; 0 or unset uses the LUT.
++        val coef = SystemProperties.get("persist.sys.udfps.dim_coef", "0")
++            .toFloatOrNull() ?: 0f
++        // The panel response is not linear: alpha = 1 - coef * (brightness / max) ^ exp
++        val exp = SystemProperties.get("persist.sys.udfps.dim_exp", "1.0")
++            .toFloatOrNull()?.takeIf { it > 0f } ?: 1f
++        val baseAlpha = if (coef > 0f) {
++            val x = adjustedBrightness.toFloat() / maxPanelBrightness
++            1f - coef * Math.pow(x.toDouble(), exp.toDouble()).toFloat()
++        } else {
++            brightnessAlphaMap[adjustedBrightness]?.div(255.0f)
++                ?: interpolateAlpha(adjustedBrightness)
++        }
++        // Live tuning without rebuilding: setprop persist.sys.udfps.dim_scale <factor>
++        val scale = SystemProperties.get("persist.sys.udfps.dim_scale", "1.0")
++            .toFloatOrNull() ?: 1.0f
++        val targetAlpha = if (dimOnTouch && !dimVisible) {
++            0f
++        } else {
++            (baseAlpha * scale).coerceIn(0f, 1f)
++        }
+ 
+         Log.i(TAG, "Adjusted Brightness: $adjustedBrightness, Alpha: $targetAlpha")
+ 
+@@ -174,10 +230,71 @@ class UdfpsHelper(
+     }
+ 
+     fun removeDimLayer() {
+-        windowManager.removeView(view)
++        if (dimOnTouch && fingerDown && dimDurationMs > 0) {
++            // HBM is still on: the endTouchDim timer removes the layer when the pulse ends.
++            pendingRemove = true
++            view.isVisible = true
++            applyAlphaNow()
++            return
++        }
++        finishRemoveDimLayer()
++    }
++
++    private fun finishRemoveDimLayer() {
++        handler.removeCallbacks(startTouchDim)
++        handler.removeCallbacks(endTouchDim)
++        fingerDown = false
++        dimVisible = false
++        pendingRemove = false
++        if (view.isAttachedToWindow) {
++            windowManager.removeView(view)
++        }
+         displayManager.unregisterDisplayListener(displayListener)
+     }
+ 
++    /** Finger went down on the sensor: dim now (only with config_udfpsDimOnTouch). */
++    fun onFingerDown() {
++        if (!dimOnTouch) return
++        // With a fixed duration the dim mirrors the HBM pulse, which does not restart on
++        // the touch dropouts of the panel, so do not extend it either.
++        val duration = dimDurationMs
++        if (fingerDown && duration > 0) return
++        handler.removeCallbacks(startTouchDim)
++        handler.removeCallbacks(endTouchDim)
++        fingerDown = true
++        val delay = if (duration > 0) dimDelayMs.coerceAtMost(duration) else 0L
++        if (delay > 0) {
++            handler.postDelayed(startTouchDim, delay)
++        } else {
++            startTouchDim.run()
++        }
++        if (duration > 0) {
++            handler.postDelayed(endTouchDim, duration)
++        }
++    }
++
++    /**
++     * Finger lifted from the sensor: drop the dim (only with config_udfpsDimOnTouch).
++     * With a fixed duration the timer ends it instead: HBM is switched off asynchronously
++     * and lifting the finger early would otherwise flash the undimmed HBM screen.
++     */
++    fun onFingerUp() {
++        if (!dimOnTouch || dimDurationMs > 0) return
++        handler.removeCallbacks(endTouchDim)
++        endTouchDim.run()
++    }
++
++    private fun applyAlphaNow() {
++        alphaAnimator.cancel()
++        brightnessToAlpha()
++        if (!view.isAttachedToWindow) return
++        try {
++            windowManager.updateViewLayout(view, dimLayoutParams)
++        } catch (e: IllegalArgumentException) {
++            Log.e(TAG, "View not attached to WindowManager", e)
++        }
++    }
++
+     init {
+         view.repeatWhenAttached {
+             repeatOnLifecycle(Lifecycle.State.CREATED) {
+@@ -205,7 +322,8 @@ class UdfpsHelper(
+     private suspend fun listenForShadeTouchability(scope: CoroutineScope): Job {
+         return scope.launch {
+             shadeInteractor.isShadeTouchable.collect {
+-                view.isVisible = it
++                // Keep the dim while an HBM pulse is running (keyguard going away on unlock).
++                view.isVisible = it || fingerDown
+                 if (view.isVisible) {
+                     brightnessToAlpha()
+                     alphaAnimator.cancel()
+diff --git a/packages/SystemUI/src/com/android/systemui/doze/DozeSensors.java b/packages/SystemUI/src/com/android/systemui/doze/DozeSensors.java
+index e81d3c3edd98..c295ea0fb3c4 100644
+--- a/packages/SystemUI/src/com/android/systemui/doze/DozeSensors.java
++++ b/packages/SystemUI/src/com/android/systemui/doze/DozeSensors.java
+@@ -27,7 +27,10 @@ import static com.android.systemui.plugins.SensorManagerPlugin.Sensor.TYPE_WAKE_
+ import android.annotation.AnyThread;
+ import android.content.res.Resources;
+ import android.database.ContentObserver;
++import android.graphics.Point;
+ import android.hardware.Sensor;
++import android.hardware.SensorEvent;
++import android.hardware.SensorEventListener;
+ import android.hardware.SensorManager;
+ import android.hardware.TriggerEvent;
+ import android.hardware.TriggerEventListener;
+@@ -40,6 +43,7 @@ import android.os.UserHandle;
+ import android.provider.Settings;
+ import android.text.TextUtils;
+ import android.util.IndentingPrintWriter;
++import android.util.Log;
+ import android.view.Display;
+ 
+ import androidx.annotation.NonNull;
+@@ -108,6 +112,7 @@ public class DozeSensors {
+     // Sensors
+     @VisibleForTesting
+     protected TriggerSensor[] mTriggerSensors;
++    private final GestureSensor mGestureSensor;
+     private final ProximitySensor mProximitySensor;
+ 
+     // Sensor callbacks
+@@ -291,6 +296,24 @@ public class DozeSensors {
+                         false /* requiresAod */
+                 ),
+         };
++        mGestureSensor = new GestureSensor(
++                findSensor(resources.getString(
++                        com.android.systemui.res.R.string.config_dozeGestureSensorType)),
++                resources.getInteger(
++                        com.android.systemui.res.R.integer.config_dozeGestureDoubleTapValue),
++                resources.getInteger(
++                        com.android.systemui.res.R.integer.config_dozeGestureFingerDownValue));
++        if (mGestureSensor.mSensor != null) {
++            // The framework double tap / UDFPS long press types may point at the same vendor
++            // sensor (so the settings show up); only GestureSensor can use it.
++            for (TriggerSensor triggerSensor : mTriggerSensors) {
++                for (int i = 0; i < triggerSensor.mSensors.length; i++) {
++                    if (mGestureSensor.mSensor.equals(triggerSensor.mSensors[i])) {
++                        triggerSensor.mSensors[i] = null;
++                    }
++                }
++            }
++        }
+         if (resources.getBoolean(com.android.systemui.res.R.bool.doze_proximity_sensor_supported)) {
+             setProxListening(false);  // Don't immediately start listening when we register.
+             mProximitySensor.register(
+@@ -324,6 +347,7 @@ public class DozeSensors {
+         for (TriggerSensor triggerSensor : mTriggerSensors) {
+             triggerSensor.setListening(false);
+         }
++        mGestureSensor.setListening(false);
+         mProximitySensor.destroy();
+ 
+         mDevicePostureController.removeCallback(mDevicePostureCallback);
+@@ -448,6 +472,10 @@ public class DozeSensors {
+             }
+         }
+ 
++        if (mGestureSensor.updateListening()) {
++            anyListening = true;
++        }
++
+         if (!anyListening) {
+             mSecureSettings.unregisterContentObserverAsync(mSettingsObserver);
+         } else if (!mSettingRegistered) {
+@@ -501,6 +529,7 @@ public class DozeSensors {
+             for (TriggerSensor s : mTriggerSensors) {
+                 s.updateListening();
+             }
++            mGestureSensor.updateListening();
+         }
+     };
+ 
+@@ -529,6 +558,7 @@ public class DozeSensors {
+         for (TriggerSensor s : mTriggerSensors) {
+             idpw.println("Sensor: " + s.toString());
+         }
++        idpw.println("GestureSensor: " + mGestureSensor);
+         idpw.println("ProxSensor: " + mProximitySensor.toString());
+     }
+ 
+@@ -1004,9 +1034,103 @@ public class DozeSensors {
+                     sensor.setConfigured(udfpsLongPressConfigured());
+                 }
+             }
++            mGestureSensor.updateListening();
+         }
+     };
+ 
++    /**
++     * Vendor touchscreen gesture sensor that reports several gestures through a single
++     * special-trigger sensor and tells them apart by values[0] (e.g. Motorola "dt-gesture":
++     * 4 = double tap, 2 = finger down on the fingerprint sensor area, 3 = finger up).
++     * A {@link TriggerSensor} can't use it (it only works with one-shot sensors and can't filter
++     * by value), so it is listened to here and mapped to the regular double tap and UDFPS
++     * long press reasons, honouring the same settings.
++     */
++    private class GestureSensor implements SensorEventListener {
++        private final Sensor mSensor;
++        private final int mDoubleTapValue;
++        private final int mFingerDownValue;
++        private boolean mRegistered;
++
++        GestureSensor(Sensor sensor, int doubleTapValue, int fingerDownValue) {
++            mSensor = sensor;
++            mDoubleTapValue = doubleTapValue;
++            mFingerDownValue = fingerDownValue;
++        }
++
++        private boolean doubleTapEnabled() {
++            return mDoubleTapValue >= 0 && mConfig.doubleTapGestureEnabled(
++                    mSelectedUserInteractor.getSelectedUserId());
++        }
++
++        private boolean fingerDownEnabled() {
++            return mFingerDownValue >= 0 && udfpsLongPressConfigured()
++                    && (mListeningAodOnlySensors || mConfig.screenOffUdfpsEnabled(
++                            mSelectedUserInteractor.getSelectedUserId()));
++        }
++
++        /** @return whether the sensor is registered after the update */
++        boolean updateListening() {
++            setListening(mSensor != null && mListening && mListeningTouchScreenSensors
++                    && (doubleTapEnabled() || fingerDownEnabled()));
++            return mRegistered;
++        }
++
++        void setListening(boolean listen) {
++            if (mSensor == null || listen == mRegistered) {
++                return;
++            }
++            if (listen) {
++                mRegistered = mSensorManager.registerListener(this, mSensor,
++                        SensorManager.SENSOR_DELAY_NORMAL, mHandler);
++            } else {
++                mSensorManager.unregisterListener(this, mSensor);
++                mRegistered = false;
++            }
++            Log.d(TAG, "GestureSensor " + (listen ? "register" : "unregister") + " -> "
++                    + mRegistered);
++        }
++
++        @Override
++        public void onSensorChanged(SensorEvent event) {
++            if (event.values == null || event.values.length == 0) {
++                return;
++            }
++            if (SystemClock.uptimeMillis() < mDebounceFrom + 500) {
++                // The user is turning the screen off; don't turn it back on right away.
++                return;
++            }
++            final int value = (int) event.values[0];
++            if (value == mDoubleTapValue && doubleTapEnabled()) {
++                mDozeLog.traceSensor(DozeLog.REASON_SENSOR_DOUBLE_TAP);
++                mWakeLock.wrap(() -> mSensorCallback.onSensorPulse(
++                        DozeLog.REASON_SENSOR_DOUBLE_TAP, false /* sensorPerformedProxCheck */,
++                        -1, -1, event.values)).run();
++            } else if (value == mFingerDownValue && fingerDownEnabled()) {
++                final Point center = mAuthController.getUdfpsLocation();
++                if (center == null) {
++                    return;
++                }
++                final float diameter = mAuthController.getUdfpsRadius() * 2;
++                mDozeLog.traceSensor(REASON_SENSOR_UDFPS_LONG_PRESS);
++                // Same layout as the UDFPS long press sensor: x, y, unused, major, minor.
++                final float[] values = {center.x, center.y, 0, diameter, diameter};
++                mWakeLock.wrap(() -> mSensorCallback.onSensorPulse(
++                        REASON_SENSOR_UDFPS_LONG_PRESS, false /* sensorPerformedProxCheck */,
++                        center.x, center.y, values)).run();
++            }
++        }
++
++        @Override
++        public void onAccuracyChanged(Sensor sensor, int accuracy) {}
++
++        @Override
++        public String toString() {
++            return "{sensor=" + mSensor + ", registered=" + mRegistered + ", doubleTap="
++                    + mDoubleTapValue + ", fingerDown=" + mFingerDownValue + "}";
++        }
++    }
++
+     public interface Callback {
+ 
+         /**
+diff --git a/packages/SystemUI/src/com/android/systemui/keyguard/ui/binder/DeviceEntryIconViewBinder.kt b/packages/SystemUI/src/com/android/systemui/keyguard/ui/binder/DeviceEntryIconViewBinder.kt
+index 42fddd2d897b..59241ecf9c7b 100644
+--- a/packages/SystemUI/src/com/android/systemui/keyguard/ui/binder/DeviceEntryIconViewBinder.kt
++++ b/packages/SystemUI/src/com/android/systemui/keyguard/ui/binder/DeviceEntryIconViewBinder.kt
+@@ -48,6 +48,7 @@ import com.google.android.msdl.data.model.MSDLToken
+ import com.google.android.msdl.domain.MSDLPlayer
+ import kotlin.math.min
+ import kotlinx.coroutines.CoroutineDispatcher
++import kotlinx.coroutines.flow.combine
+ import kotlinx.coroutines.CoroutineScope
+ import kotlinx.coroutines.DisposableHandle
+ 
+@@ -148,7 +149,11 @@ object DeviceEntryIconViewBinder {
+                     }
+ 
+                     launch("$TAG#viewModel.deviceEntryViewAlpha") {
+-                        viewModel.deviceEntryViewAlpha.collect { alpha -> view.alpha = alpha }
++                        combine(
++                                viewModel.deviceEntryViewAlpha,
++                                viewModel.udfpsIconTouchAlpha,
++                            ) { alpha, touchAlpha -> alpha * touchAlpha }
++                            .collect { alpha -> view.alpha = alpha }
+                     }
+                 }
+             }
+@@ -301,7 +306,11 @@ object DeviceEntryIconViewBinder {
+                     }
+ 
+                     launch("$TAG#bgViewModel.alpha") {
+-                        bgViewModel.alpha.collect { alpha ->
++                        combine(
++                                bgViewModel.alpha,
++                                viewModel.udfpsIconTouchAlpha,
++                            ) { alpha, touchAlpha -> alpha * touchAlpha }
++                            .collect { alpha ->
+                             bgView.alpha = alpha
+                             if (enableLockscreenBlur()) {
+                                 bgView.background?.alpha = (255 * alpha).toInt()
+diff --git a/packages/SystemUI/src/com/android/systemui/keyguard/ui/viewmodel/DeviceEntryIconViewModel.kt b/packages/SystemUI/src/com/android/systemui/keyguard/ui/viewmodel/DeviceEntryIconViewModel.kt
+index 4d87c2453753..cb742dd8711f 100644
+--- a/packages/SystemUI/src/com/android/systemui/keyguard/ui/viewmodel/DeviceEntryIconViewModel.kt
++++ b/packages/SystemUI/src/com/android/systemui/keyguard/ui/viewmodel/DeviceEntryIconViewModel.kt
+@@ -18,8 +18,10 @@ package com.android.systemui.keyguard.ui.viewmodel
+ 
+ import android.animation.FloatEvaluator
+ import android.animation.IntEvaluator
++import android.content.Context
+ import com.android.keyguard.KeyguardViewController
+ import com.android.systemui.accessibility.domain.interactor.AccessibilityInteractor
++import com.android.systemui.biometrics.UdfpsTouchState
+ import com.android.systemui.dagger.SysUISingleton
+ import com.android.systemui.dagger.qualifiers.Application
+ import com.android.systemui.deviceentry.domain.interactor.DeviceEntryInteractor
+@@ -56,6 +58,9 @@ import kotlinx.coroutines.flow.onStart
+ import kotlinx.coroutines.flow.shareIn
+ import kotlinx.coroutines.flow.stateIn
+ 
++/** How long the fingerprint affordance stays visible after the finger leaves the sensor. */
++private const val UDFPS_ICON_LINGER_MS = 1200L
++
+ /** Models the UI state for the containing device entry icon & long-press handling view. */
+ @SysUISingleton
+ class DeviceEntryIconViewModel
+@@ -71,8 +76,10 @@ constructor(
+     private val deviceEntryInteractor: DeviceEntryInteractor,
+     private val deviceEntrySourceInteractor: DeviceEntrySourceInteractor,
+     accessibilityInteractor: AccessibilityInteractor,
++    @Application private val context: Context,
+     @Application private val scope: CoroutineScope,
+     private val sceneInteractor: Lazy<SceneInteractor>,
++    private val udfpsTouchState: UdfpsTouchState,
+ ) {
+     val isUdfpsSupported: StateFlow<Boolean> = deviceEntryUdfpsInteractor.isUdfpsSupported
+     val udfpsLocation: StateFlow<SensorLocation?> =
+@@ -164,6 +171,34 @@ constructor(
+                     .onStart { emit(true) }
+             }
+         }
++    /** Fingerprint affordance: 0 while hidden, 1 while the finger is on the sensor. */
++    private val udfpsIconOnTouchOnly: Boolean =
++        context.resources.getBoolean(
++            com.android.systemui.res.R.bool.config_udfpsIconOnTouchOnly
++        )
++
++    val udfpsIconTouchAlpha: Flow<Float> =
++        if (!udfpsIconOnTouchOnly) {
++            flowOf(1f)
++        } else {
++            udfpsTouchState.fingerOnSensor
++                .flatMapLatest { down ->
++                    if (down) {
++                        // Finger on the sensor: show the affordance immediately.
++                        flowOf(1f)
++                    } else {
++                        // Finger lifted: keep it on screen for a moment so the user can see
++                        // where the sensor is, then hide it again.
++                        flow {
++                            delay(UDFPS_ICON_LINGER_MS)
++                            emit(0f)
++                        }
++                    }
++                }
++                .onStart { emit(0f) }
++                .distinctUntilChanged()
++        }
++
+     val deviceEntryViewAlpha: Flow<Float> =
+         if (SceneContainerFlag.isEnabled) {
+             showDeviceEntryIcon.map { if (it) 1f else 0f }
+diff --git a/services/core/java/com/android/server/display/mode/DisplayModeDirector.java b/services/core/java/com/android/server/display/mode/DisplayModeDirector.java
+index a6335473b40b..e024e86cdd45 100644
+--- a/services/core/java/com/android/server/display/mode/DisplayModeDirector.java
++++ b/services/core/java/com/android/server/display/mode/DisplayModeDirector.java
+@@ -71,6 +71,10 @@ import android.util.SparseBooleanArray;
+ import android.util.SparseIntArray;
+ import android.view.Display;
+ import android.view.DisplayInfo;
++import android.view.InputChannel;
++import android.view.InputEvent;
++import android.view.InputEventReceiver;
++import android.view.MotionEvent;
+ import android.view.SurfaceControl;
+ import android.view.SurfaceControl.IdleScreenRefreshRateConfig;
+ import android.view.SurfaceControl.RefreshRateRange;
+@@ -83,6 +87,7 @@ import com.android.internal.annotations.VisibleForTesting;
+ import com.android.internal.display.BrightnessSynchronizer;
+ import com.android.internal.os.BackgroundThread;
+ import com.android.server.LocalServices;
++import com.android.server.input.InputManagerInternal;
+ import com.android.server.display.DisplayDeviceConfig;
+ import com.android.server.display.ModeRequestManager;
+ import com.android.server.display.config.IdleScreenRefreshRateTimeoutLuxThresholdPoint;
+@@ -121,6 +126,11 @@ public class DisplayModeDirector {
+     public static final float SYNCHRONIZED_REFRESH_RATE_TARGET = DEFAULT_LOW_REFRESH_RATE;
+     public static final float SYNCHRONIZED_REFRESH_RATE_TOLERANCE = 1;
+     private static final String TAG = "DisplayModeDirector";
++
++    // LineageOS: adaptive refresh rate (idle -> lowest mode).
++    static final String SETTING_ADAPTIVE_REFRESH = "lineage_adaptive_refresh";
++    static final String SETTING_ADAPTIVE_REFRESH_IDLE_MS = "lineage_adaptive_refresh_idle_ms";
++    private static final long DEFAULT_ADAPTIVE_REFRESH_IDLE_MS = 1200L;
+     private boolean mLoggingEnabled;
+ 
+     private static final int MSG_REFRESH_RATE_RANGE_CHANGED = 1;
+@@ -144,6 +154,7 @@ public class DisplayModeDirector {
+     private final SettingsObserver mSettingsObserver;
+     private final DisplayObserver mDisplayObserver;
+     private final UdfpsObserver mUdfpsObserver;
++    private final IdleRefreshRateObserver mIdleRefreshRateObserver;
+     private final ProximitySensorObserver mSensorObserver;
+     private final HbmObserver mHbmObserver;
+     private final SkinThermalStatusObserver mSkinThermalStatusObserver;
+@@ -224,6 +235,7 @@ public class DisplayModeDirector {
+                 displayManagerFlags);
+         mDefaultDisplayDeviceConfig = null;
+         mUdfpsObserver = new UdfpsObserver();
++        mIdleRefreshRateObserver = new IdleRefreshRateObserver();
+         mVotesStorage = new VotesStorage(this::notifyDesiredDisplayModeSpecsChangedLocked,
+                 mVotesStatsReporter);
+         mDisplayObserver = new DisplayObserver(context, handler, mVotesStorage, injector,
+@@ -273,6 +285,7 @@ public class DisplayModeDirector {
+         // UDFPS observer registers a listener with SystemUI which might not be ready until the
+         // system is fully booted.
+         mUdfpsObserver.observe();
++        mIdleRefreshRateObserver.observe();
+     }
+ 
+     /**
+@@ -631,6 +644,7 @@ public class DisplayModeDirector {
+             mAppRequestObserver.dumpLocked(pw);
+             mBrightnessObserver.dumpLocked(pw);
+             mUdfpsObserver.dumpLocked(pw);
++            mIdleRefreshRateObserver.dumpLocked(pw);
+             mHbmObserver.dumpLocked(pw);
+             mSkinThermalStatusObserver.dumpLocked(pw);
+         }
+@@ -650,6 +664,18 @@ public class DisplayModeDirector {
+         return maxRefreshRate;
+     }
+ 
++    @GuardedBy("mLock")
++    private float getMinRefreshRateLocked(int displayId) {
++        Display.Mode[] modes = mSupportedModesByDisplay.get(displayId);
++        float minRefreshRate = Float.MAX_VALUE;
++        for (Display.Mode mode : modes) {
++            if (mode.getRefreshRate() < minRefreshRate) {
++                minRefreshRate = mode.getRefreshRate();
++            }
++        }
++        return minRefreshRate == Float.MAX_VALUE ? 0f : minRefreshRate;
++    }
++
+     @GuardedBy("mLock")
+     private void notifyDesiredDisplayModeSpecsChangedLocked() {
+         if (mDesiredDisplayModeSpecsListener != null
+@@ -3444,4 +3470,126 @@ public class DisplayModeDirector {
+                     ServiceManager.getService(Context.THERMAL_SERVICE));
+         }
+     }
++
++    /**
++     * LineageOS: adaptive refresh rate.
++     *
++     * Drops the display to its lowest supported refresh rate when the user stops interacting and
++     * restores the default (highest) mode on the next touch. Stock did this in the vendor's DPPS
++     * dynamic-fps engine, which is broken on this build (EOPNOTSUPP), so it is done here with a
++     * regular vote.
++     *
++     * Enable:  adb shell settings put global lineage_adaptive_refresh 1
++     * Delay:   adb shell settings put global lineage_adaptive_refresh_idle_ms 1200
++     */
++    public final class IdleRefreshRateObserver {
++        private static final String DUMP_TAG = "IdleRefreshRateObserver";
++        private final Handler mHandler = new Handler(Looper.getMainLooper());
++        private final Runnable mGoIdle = () -> updateVoteLocked(true);
++        private InputEventReceiver mReceiver;
++        private boolean mIdle;
++        private boolean mEnabled;
++        private long mIdleTimeoutMs = DEFAULT_ADAPTIVE_REFRESH_IDLE_MS;
++
++        private boolean isEnabled() {
++            return Settings.Global.getInt(mContext.getContentResolver(),
++                    SETTING_ADAPTIVE_REFRESH, 0) != 0;
++        }
++
++        private long getIdleTimeoutMs() {
++            return Math.max(200L, Settings.Global.getLong(mContext.getContentResolver(),
++                    SETTING_ADAPTIVE_REFRESH_IDLE_MS, DEFAULT_ADAPTIVE_REFRESH_IDLE_MS));
++        }
++
++        public void observe() {
++            mEnabled = isEnabled();
++            mIdleTimeoutMs = getIdleTimeoutMs();
++            mContext.getContentResolver().registerContentObserver(
++                    Settings.Global.getUriFor(SETTING_ADAPTIVE_REFRESH), false,
++                    new ContentObserver(mHandler) {
++                        @Override
++                        public void onChange(boolean selfChange) {
++                            final boolean enabled = isEnabled();
++                            if (enabled == mEnabled) {
++                                return;
++                            }
++                            mEnabled = enabled;
++                            if (!mEnabled) {
++                                mHandler.removeCallbacks(mGoIdle);
++                                updateVoteLocked(false);
++                            } else {
++                                mHandler.postDelayed(mGoIdle, mIdleTimeoutMs);
++                            }
++                        }
++                    }, UserHandle.USER_ALL);
++            if (!mEnabled) {
++                return;
++            }
++            final InputManagerInternal inputManager =
++                    LocalServices.getService(InputManagerInternal.class);
++            if (inputManager == null) {
++                Slog.w(DUMP_TAG, "No InputManagerInternal, adaptive refresh disabled");
++                return;
++            }
++            try {
++                final InputChannel channel = inputManager.createInputChannel(DUMP_TAG);
++                mReceiver = new InputEventReceiver(channel, mHandler.getLooper()) {
++                    @Override
++                    public void onInputEvent(InputEvent event) {
++                        boolean handled = false;
++                        try {
++                            if (event instanceof MotionEvent) {
++                                final int action = ((MotionEvent) event).getActionMasked();
++                                if (action == MotionEvent.ACTION_DOWN
++                                        || action == MotionEvent.ACTION_MOVE
++                                        || action == MotionEvent.ACTION_UP) {
++                                    onInteraction();
++                                }
++                            }
++                        } finally {
++                            finishInputEvent(event, handled);
++                        }
++                    }
++                };
++                mHandler.postDelayed(mGoIdle, mIdleTimeoutMs);
++            } catch (RuntimeException e) {
++                Slog.w(DUMP_TAG, "Unable to monitor input for adaptive refresh", e);
++            }
++        }
++
++        private void onInteraction() {
++            mHandler.removeCallbacks(mGoIdle);
++            if (mIdle) {
++                updateVoteLocked(false);
++            }
++            mHandler.postDelayed(mGoIdle, mIdleTimeoutMs);
++        }
++
++        private void updateVoteLocked(boolean idle) {
++            mIdle = idle;
++            synchronized (mLock) {
++                for (int i = 0; i < mDefaultModeByDisplay.size(); i++) {
++                    final int displayId = mDefaultModeByDisplay.keyAt(i);
++                    if (mSupportedModesByDisplay.get(displayId) == null) {
++                        continue;
++                    }
++                    Vote vote = null;
++                    if (idle) {
++                        final float minRefreshRate = getMinRefreshRateLocked(displayId);
++                        if (minRefreshRate > 0f) {
++                            vote = Vote.forPhysicalRefreshRates(minRefreshRate, minRefreshRate);
++                        }
++                    }
++                    mVotesStorage.updateVote(displayId, Vote.PRIORITY_IDLE_REFRESH_RATE, vote);
++                }
++            }
++        }
++
++        @GuardedBy("mLock")
++        void dumpLocked(PrintWriter pw) {
++            pw.println("  IdleRefreshRateObserver");
++            pw.println("    mEnabled=" + mEnabled + " mIdle=" + mIdle
++                    + " mIdleTimeoutMs=" + mIdleTimeoutMs);
++        }
++    }
+ }
+diff --git a/services/core/java/com/android/server/display/mode/Vote.java b/services/core/java/com/android/server/display/mode/Vote.java
+index a0efef89c2d5..9043f70892b6 100644
+--- a/services/core/java/com/android/server/display/mode/Vote.java
++++ b/services/core/java/com/android/server/display/mode/Vote.java
+@@ -154,9 +154,13 @@ interface Vote {
+     // set to a high priority.
+     int PRIORITY_PROXIMITY = 23;
+ 
++    // LineageOS: lowers the display to its lowest refresh rate while the user is idle. Stays
++    // below PRIORITY_UDFPS so the fingerprint sensor can still lock the refresh rate.
++    int PRIORITY_IDLE_REFRESH_RATE = 24;
++
+     // The Under-Display Fingerprint Sensor (UDFPS) needs the refresh rate to be locked in order
+     // to function, so this needs to be the highest priority of all votes.
+-    int PRIORITY_UDFPS = 24;
++    int PRIORITY_UDFPS = 25;
+ 
+     @IntDef(prefix = { "PRIORITY_" }, value = {
+             PRIORITY_DEFAULT_RENDER_FRAME_RATE,
+@@ -183,6 +187,7 @@ interface Vote {
+             PRIORITY_FLICKER_REFRESH_RATE_SWITCH,
+             PRIORITY_SKIN_TEMPERATURE,
+             PRIORITY_PROXIMITY,
++            PRIORITY_IDLE_REFRESH_RATE,
+             PRIORITY_UDFPS
+     })
+     @Retention(RetentionPolicy.SOURCE)
+@@ -328,6 +333,8 @@ interface Vote {
+                 return "PRIORITY_LOW_POWER_MODE_RENDER_RATE";
+             case PRIORITY_SKIN_TEMPERATURE:
+                 return "PRIORITY_SKIN_TEMPERATURE";
++            case PRIORITY_IDLE_REFRESH_RATE:
++                return "PRIORITY_IDLE_REFRESH_RATE";
+             case PRIORITY_UDFPS:
+                 return "PRIORITY_UDFPS";
+             case PRIORITY_USER_SETTING_MIN_RENDER_FRAME_RATE:
+diff --git a/home/ivan/android/lineage/frameworks/base/packages/SystemUI/src/com/android/systemui/biometrics/UdfpsTouchState.kt b/home/ivan/android/lineage/frameworks/base/packages/SystemUI/src/com/android/systemui/biometrics/UdfpsTouchState.kt
+new file mode 100644
+index 000000000000..e2b90a17c718
+--- /dev/null
++++ b/home/ivan/android/lineage/frameworks/base/packages/SystemUI/src/com/android/systemui/biometrics/UdfpsTouchState.kt
+@@ -0,0 +1,41 @@
++/*
++ * Copyright (C) 2026 The LineageOS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package com.android.systemui.biometrics
++
++import com.android.systemui.dagger.SysUISingleton
++import javax.inject.Inject
++import kotlinx.coroutines.flow.MutableStateFlow
++import kotlinx.coroutines.flow.StateFlow
++
++/**
++ * Shared "a finger is on the UDFPS sensor" state.
++ *
++ * LineageOS: lets the keyguard fingerprint affordance (the device entry icon) follow the sensor
++ * instead of being visible for the whole time the keyguard is showing. Written from
++ * [UdfpsController] on optical finger down/up, read by the keyguard view models.
++ */
++@SysUISingleton
++class UdfpsTouchState @Inject constructor() {
++    private val _fingerOnSensor = MutableStateFlow(false)
++    val fingerOnSensor: StateFlow<Boolean> = _fingerOnSensor
++
++    fun setFingerOnSensor(down: Boolean) {
++        if (_fingerOnSensor.value != down) {
++            _fingerOnSensor.value = down
++        }
++    }
++}

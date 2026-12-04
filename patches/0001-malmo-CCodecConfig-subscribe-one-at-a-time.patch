@@ -1,0 +1,55 @@
+diff --git a/media/codec2/sfplugin/CCodecConfig.cpp b/media/codec2/sfplugin/CCodecConfig.cpp
+index 700552d..65f284c 100644
+--- a/media/codec2/sfplugin/CCodecConfig.cpp
++++ b/media/codec2/sfplugin/CCodecConfig.cpp
+@@ -1263,13 +1263,43 @@ status_t CCodecConfig::subscribeToConfigUpdate(
+         for (C2Param::Index ix : mSubscribedIndices) {
+             indicesVector.push_back(ix);
+         }
+-        std::unique_ptr<C2SubscribedParamIndicesTuning> subscribeTuning =
+-            C2SubscribedParamIndicesTuning::AllocUnique(indicesVector);
+-        std::vector<std::unique_ptr<C2SettingResult>> results;
+-        c2_status_t c2Err = configurable->config({ subscribeTuning.get() }, blocking, &results);
+-        if (c2Err != C2_OK && c2Err != C2_BAD_INDEX) {
+-            ALOGD("Failed to subscribe to parameters => %s", asString(c2Err));
+-            // TODO: error
++        // malmo: el prebuilt del port Dolby (libcodec2_vndk-aidl.so) no
++        // resuelve C2InterfaceHelper::Param::F(values[ix]) para ix >= 1: le
++        // falta la reduccion de arrays flexibles que si tiene el GetBaseOffset
++        // de A17 (offset = fieldOffset + (offset - fieldOffset) % fieldSize).
++        // Un config de C2SubscribedParamIndicesTuning con >= 2 indices hace
++        // SIGSEGV dentro de libcodec2_soft_dolby.so y tumba el servicio Codec2
++        // de Dolby. Solo para los codecs Dolby suscribimos de uno en uno; el
++        // resto conserva el comportamiento estandar (una sola llamada).
++        // Ver HANDOFF-DOLBY-MALMO.md (seccion 12.6).
++        const bool isDolbyCodec =
++                configurable->getName().compare(0, 9, "c2.dolby.") == 0;
++        if (isDolbyCodec) {
++            c2_status_t firstErr = C2_OK;
++            for (uint32_t ix : indicesVector) {
++                std::unique_ptr<C2SubscribedParamIndicesTuning> subscribeTuning =
++                    C2SubscribedParamIndicesTuning::AllocUnique(std::vector<uint32_t>{ ix });
++                std::vector<std::unique_ptr<C2SettingResult>> results;
++                c2_status_t err =
++                        configurable->config({ subscribeTuning.get() }, blocking, &results);
++                if (err != C2_OK && err != C2_BAD_INDEX) {
++                    ALOGD("Failed to subscribe to Dolby param 0x%x => %s", ix, asString(err));
++                    firstErr = err;
++                }
++            }
++            if (firstErr != C2_OK) {
++                ALOGD("Failed to subscribe to parameters => %s", asString(firstErr));
++                // TODO: error
++            }
++        } else {
++            std::unique_ptr<C2SubscribedParamIndicesTuning> subscribeTuning =
++                C2SubscribedParamIndicesTuning::AllocUnique(indicesVector);
++            std::vector<std::unique_ptr<C2SettingResult>> results;
++            c2_status_t c2Err = configurable->config({ subscribeTuning.get() }, blocking, &results);
++            if (c2Err != C2_OK && c2Err != C2_BAD_INDEX) {
++                ALOGD("Failed to subscribe to parameters => %s", asString(c2Err));
++                // TODO: error
++            }
+         }
+         ALOGV("Subscribed to %zu params", mSubscribedIndices.size());
+         mSubscribedIndicesSize = mSubscribedIndices.size();

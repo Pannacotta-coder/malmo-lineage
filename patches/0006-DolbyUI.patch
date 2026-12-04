@@ -1,0 +1,50 @@
+From 4cf906a0b0fd892dd9af88dbc771749c15305743 Mon Sep 17 00:00:00 2001
+From: Pannacotta <cesarca0312@gmail.com>
+Date: Sun, 29 Nov 2026 10:47:06 -0600
+Subject: [PATCH] malmo: Dolby controller adjustments
+
+---
+ src/co/aospa/dolby/DolbyController.kt | 18 ++++++++++++++++--
+ 1 file changed, 16 insertions(+), 2 deletions(-)
+
+diff --git a/src/co/aospa/dolby/DolbyController.kt b/src/co/aospa/dolby/DolbyController.kt
+index 3de6478..745931e 100644
+--- a/src/co/aospa/dolby/DolbyController.kt
++++ b/src/co/aospa/dolby/DolbyController.kt
+@@ -161,10 +161,22 @@ internal class DolbyController private constructor(private val context: Context)
+         }
+     }
+ 
+-    private fun setCurrentProfile() {
++    private fun setCurrentProfile(retry: Int = 0) {
+         dlog(TAG, "setCurrentProfile")
+         val prefs = PreferenceManager.getDefaultSharedPreferences(context)
+-        profile = prefs.getString(DolbyConstants.PREF_PROFILE, "0" /*dynamic*/)!!.toInt()
++        val p = prefs.getString(DolbyConstants.PREF_PROFILE, "0" /*dynamic*/)!!.toInt()
++        try {
++            profile = p
++        } catch (e: RuntimeException) {
++            // DAP may not be ready yet (audioserver/DMS restarting): recreate the
++            // effect and retry later instead of crashing the whole app.
++            Log.w(TAG, "setCurrentProfile($p) failed (try ${retry + 1})", e)
++            dolbyEffect.release()
++            dolbyEffect = DolbyAudioEffect(EFFECT_PRIORITY, audioSession = 0)
++            if (retry < MAX_PROFILE_RETRIES) {
++                handler.postDelayed({ setCurrentProfile(retry + 1) }, PROFILE_RETRY_DELAY_MS)
++            }
++        }
+     }
+ 
+     fun setDsOnAndPersist(dsOn: Boolean) {
+@@ -302,6 +314,8 @@ internal class DolbyController private constructor(private val context: Context)
+     }
+ 
+     companion object {
++        private const val MAX_PROFILE_RETRIES = 5
++        private const val PROFILE_RETRY_DELAY_MS = 500L
+         private const val TAG = "DolbyController"
+         private const val EFFECT_PRIORITY = 100
+ 
+-- 
+2.56.1
+

@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Malmo (Motorola moto g85 5G) — LineageOS 24.0.
+  Copia este fichero y sedona61-hal.xml a .repo/local_manifests/ antes de `repo sync`.
+-->
+<manifest>
+  <remote name="malmo" fetch="https://github.com/Pannacotta-coder" />
+  <remote name="deivid" fetch="https://gitlab.com/Deivid21" />
+
+  <!-- Device tree (incluye MotoLiveContentDex, MotoStyleSystemUIOverlay, camera5) -->
+  <project name="android_device_motorola_malmo"
+           path="device/motorola/malmo"
+           remote="malmo"
+           revision="malmo" />
+
+  <!-- Makefiles del vendor y overlays; los blobs se bajan del Release (ver README) -->
+  <project name="android_vendor_motorola_malmo"
+           path="vendor/motorola/malmo"
+           remote="malmo"
+           revision="malmo" />
+
+  <!-- hardware/motorola con MotoActions/BackTap y sepolicy de malmo -->
+  <remove-project name="LineageOS/android_hardware_motorola" />
+  <project name="android_hardware_motorola"
+           path="hardware/motorola"
+           remote="malmo"
+           revision="lineage-24.0-malmo" />
+
+  <!-- Dolby Atmos: HAL y app de control -->
+  <project name="hardware_dolby"
+           path="hardware/dolby"
+           remote="malmo"
+           revision="moto-A17" />
+  <project name="packages_apps_DolbyUI"
+           path="packages/apps/DolbyUI"
+           remote="malmo"
+           revision="main" />
+
+  <!-- Camara de Moto: repos multi-dispositivo de Deivid21 (se usan tal cual).
+       MotCamera4-sm6375 pesa ~6 GB porque trae los APK de 15 dispositivos. -->
+  <project name="proprietary_vendor_motorola_MotCamera4-sm6375"
+           path="vendor/motorola/MotCamera4-sm6375"
+           remote="deivid" revision="android-17" />
+  <project name="proprietary_vendor_motorola_MotCamera-common"
+           path="vendor/motorola/MotCamera-common"
+           remote="deivid" revision="android-17" />
+  <project name="proprietary_vendor_motorola_MotCamera3AI-sm6375"
+           path="vendor/motorola/MotCamera3AI-sm6375"
+           remote="deivid" revision="android-17" />
+  <project name="proprietary_vendor_motorola_MotCameraAI-common"
+           path="vendor/motorola/MotCameraAI-common"
+           remote="deivid" revision="android-17" />
+  <project name="proprietary_vendor_motorola_MotoSignatureApp"
+           path="vendor/motorola/MotoSignatureApp"
+           remote="deivid" revision="android-17" />
+  <project name="proprietary_vendor_motorola_MotorolaSettingsProvider"
+           path="vendor/motorola/MotorolaSettingsProvider"
+           remote="deivid" revision="android-17" />
+  <project name="proprietary_vendor_motorola_MotoPhotoEditor"
+           path="vendor/motorola/MotoPhotoEditor"
+           remote="deivid" revision="android-17" />
+
+  <!-- Kernel: la ROM usa el prebuilt de device/motorola/malmo-kernel (Release).
+       Descomenta solo si quieres el source dentro del arbol:
+  <project name="android_kernel_motorola_sm6375"
+           path="kernel/motorola/sm6375"
+           remote="malmo"
+           revision="malmo-opt-20261130" />
+  -->
+</manifest>
