@@ -17,6 +17,13 @@ abajo y los binarios grandes en el **Release `malmo-v1`**.
 | `packages/apps/DolbyUI` | [`packages_apps_DolbyUI`](https://github.com/Pannacotta-coder/packages_apps_DolbyUI) | `main` |
 | Kernel (source) | [`android_kernel_motorola_sm6375`](https://github.com/Pannacotta-coder/android_kernel_motorola_sm6375) | `malmo-opt-20261130` |
 | TWRP | [`android_device_motorola_malmo-twrp`](https://github.com/Pannacotta-coder/android_device_motorola_malmo-twrp) | `twrp-14.1` |
+| Utilidades/parches | [`malmo-tools`](https://github.com/Pannacotta-coder/malmo-tools) | `malmo` |
+| Port cámara (Edge 50 Ultra) | [`Edge50ultra-Camera-Port`](https://github.com/Pannacotta-coder/Edge50ultra-Camera-Port) | `malmo` |
+
+Mirrors de los repos de cámara (copia de trabajo, sin historial):
+[`proprietary_vendor_motorola_MotCamera-common`](https://github.com/Pannacotta-coder/proprietary_vendor_motorola_MotCamera-common),
+[`..._MotoSignatureApp`](https://github.com/Pannacotta-coder/proprietary_vendor_motorola_MotoSignatureApp),
+[`..._MotCamera3AI-sm6375`](https://github.com/Pannacotta-coder/proprietary_vendor_motorola_MotCamera3AI-sm6375).
 
 Los repos de cámara de Moto (`vendor/motorola/MotCamera4-sm6375`, `MotCamera3AI-sm6375`,
 `MotCamera-common`, `MotCameraAI-common`, `MotoSignatureApp`, `MotorolaSettingsProvider`,
