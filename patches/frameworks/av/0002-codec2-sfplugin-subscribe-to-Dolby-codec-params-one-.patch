@@ -1,3 +1,19 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Pannacotta <cesarca0312@gmail.com>
+Date: Fri, 4 Dec 2026 07:16:30 -0600
+Subject: [PATCH 2/2] codec2: sfplugin: subscribe to Dolby codec params one at
+ a time
+
+The prebuilt libcodec2_vndk-aidl.so from the Dolby port does not reduce
+flexible-array offsets in C2InterfaceHelper::Param::F() for index >= 1,
+so a C2SubscribedParamIndicesTuning config with two or more indices
+crashes libcodec2_soft_dolby.so and takes the Dolby Codec2 service down.
+Subscribe one index at a time for c2.dolby.* codecs only; every other
+codec keeps the single call.
+---
+ media/codec2/sfplugin/CCodecConfig.cpp | 44 ++++++++++++++++++++++----
+ 1 file changed, 37 insertions(+), 7 deletions(-)
+
 diff --git a/media/codec2/sfplugin/CCodecConfig.cpp b/media/codec2/sfplugin/CCodecConfig.cpp
 index 700552d..65f284c 100644
 --- a/media/codec2/sfplugin/CCodecConfig.cpp

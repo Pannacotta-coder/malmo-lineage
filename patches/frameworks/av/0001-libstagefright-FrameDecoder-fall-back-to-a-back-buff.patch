@@ -1,0 +1,40 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Pannacotta <cesarca0312@gmail.com>
+Date: Sat, 21 Nov 2026 13:27:38 -0600
+Subject: [PATCH 1/2] libstagefright: FrameDecoder: fall back to a back buffer
+ when wrap() fails
+
+ColorConverter::wrap() returns null when the planes are not contiguous
+(unexpected gralloc/metadata layout). Copy the frame into a back buffer
+instead of dereferencing null and crashing mediaserver.
+---
+ media/libstagefright/FrameDecoder.cpp | 16 +++++++++++++++-
+ 1 file changed, 15 insertions(+), 1 deletion(-)
+
+diff --git a/media/libstagefright/FrameDecoder.cpp b/media/libstagefright/FrameDecoder.cpp
+index 4bcb961..964e0c5 100644
+--- a/media/libstagefright/FrameDecoder.cpp
++++ b/media/libstagefright/FrameDecoder.cpp
+@@ -815,7 +815,21 @@ status_t FrameDecoder::handleOutputBufferAsync(int32_t index, int64_t timeUs) {
+             return NO_INIT;
+         }
+ 
+-        uint8_t* frameData = converter.wrap()->data();
++        // wrap() devuelve null si los planos no son contiguos (p. ej. layout de
++        // gralloc/metadata inesperado). En ese caso copiamos a un back buffer en vez
++        // de desreferenciar null y tumbar mediaserver.
++        sp<ABuffer> frameBuffer = converter.wrap();
++        if (frameBuffer == nullptr) {
++            sp<ABuffer> backBuffer = new ABuffer(converter.backBufferSize());
++            if (backBuffer->data() == nullptr || !converter.setBackBuffer(backBuffer)
++                    || converter.copyToMediaImage() != OK) {
++                ALOGE("Converter could not wrap nor copy the frame");
++                mDecoder->releaseOutputBuffer(index);
++                return ERROR_MALFORMED;
++            }
++            frameBuffer = backBuffer;
++        }
++        uint8_t* frameData = frameBuffer->data();
+         sp<ABuffer> imageData = converter.imageData();
+         if (imageData != nullptr) {
+             mOutputFormat->setBuffer("image-data", imageData);
