@@ -10,7 +10,7 @@ abajo y los binarios grandes en el **Release `malmo-v1`**.
 
 | Ruta en el árbol | Repositorio | Rama |
 | --- | --- | --- |
-| `device/motorola/malmo` | [`android_device_motorola_malmo`](https://github.com/Pannacotta-coder/android_device_motorola_malmo) | `malmo` |
+| `device/motorola/malmo` | [`android_device_motorola_malmo`](https://github.com/Pannacotta-coder/android_device_motorola_malmo) | `lineage-24.0` |
 | `vendor/motorola/malmo` | [`android_vendor_motorola_malmo`](https://github.com/Pannacotta-coder/android_vendor_motorola_malmo) | `malmo` |
 | `hardware/motorola` | [`android_hardware_motorola`](https://github.com/Pannacotta-coder/android_hardware_motorola) (fork) | `lineage-24.0-malmo` |
 | `hardware/dolby` | [`hardware_dolby`](https://github.com/Pannacotta-coder/hardware_dolby) | `moto-A17` |

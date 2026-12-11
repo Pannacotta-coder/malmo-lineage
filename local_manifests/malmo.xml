@@ -13,7 +13,7 @@
   <!-- ===================== Arbol del dispositivo ===================== -->
   <project name="android_device_motorola_malmo"
            path="device/motorola/malmo"
-           remote="malmo" revision="malmo" />
+           remote="malmo" revision="lineage-24.0" />
 
   <!-- Makefiles del vendor; los blobs (proprietary/) se bajan del release -->
   <project name="android_vendor_motorola_malmo"
