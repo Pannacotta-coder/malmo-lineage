@@ -1,0 +1,3070 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Pannacotta <cesarca0312@gmail.com>
+Date: Fri, 4 Dec 2026 07:21:33 -0600
+Subject: [PATCH 2/2] SystemUI: add the Moto LiveContent graft
+
+Optional, needs 0001 (status bar island).  Loads the Motorola SystemUI
+LiveContent code from prebuilt dex files in /system_ext/etc/moto-livecontent/
+and shows its chip and headline cards in the status bar.  The dex and
+moto-res.apk prebuilts are not in the device tree any more: without them
+the graft checks their sha256, logs it and disables itself.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ packages/SystemUI/proguard.flags              |   14 +
+ .../systemui/dagger/SystemUIModule.java       |   12 +
+ .../android/systemui/lineage/LineageModule.kt |    9 +
+ .../systemui/statusbar/chips/moto/LcLog.kt    |   59 +
+ .../statusbar/chips/moto/MotoChipOverlay.kt   |  362 ++++
+ .../statusbar/chips/moto/MotoHeadlineHost.kt  | 1604 +++++++++++++++++
+ .../chips/moto/MotoLiveContentGraft.kt        |  350 ++++
+ .../chips/moto/MotoLiveContentModule.java     |   13 +
+ .../chips/moto/MotoLiveContentStartable.java  |  283 +++
+ .../chips/moto/MotoStockDependency.kt         |  154 ++
+ .../shared/ui/composable/StatusBarRoot.kt     |   31 +-
+ 11 files changed, 2890 insertions(+), 1 deletion(-)
+ create mode 100644 packages/SystemUI/src/com/android/systemui/statusbar/chips/moto/LcLog.kt
+ create mode 100644 packages/SystemUI/src/com/android/systemui/statusbar/chips/moto/MotoChipOverlay.kt
+ create mode 100644 packages/SystemUI/src/com/android/systemui/statusbar/chips/moto/MotoHeadlineHost.kt
+ create mode 100644 packages/SystemUI/src/com/android/systemui/statusbar/chips/moto/MotoLiveContentGraft.kt
+ create mode 100644 packages/SystemUI/src/com/android/systemui/statusbar/chips/moto/MotoLiveContentModule.java
+ create mode 100644 packages/SystemUI/src/com/android/systemui/statusbar/chips/moto/MotoLiveContentStartable.java
+ create mode 100644 packages/SystemUI/src/com/android/systemui/statusbar/chips/moto/MotoStockDependency.kt
+
+diff --git a/packages/SystemUI/proguard.flags b/packages/SystemUI/proguard.flags
+index 42b592346e5f..9417515b277c 100644
+--- a/packages/SystemUI/proguard.flags
++++ b/packages/SystemUI/proguard.flags
+@@ -5,3 +5,17 @@
+ }
+ 
+ -keep,allowoptimization,allowaccessmodification class com.android.systemui.dagger.DaggerReferenceGlobalRootComponent** { !synthetic *; }
++
++# --- Moto LiveContent graft (port SW27): miembros de Kotlin/coroutines que R8
++# eliminaba del SystemUI de Lineage y que el dex de Moto invoca por firma exacta.
++# Mantener sólo estos contenedores; no afecta a la lógica de Lineage.
++-keep class kotlin.collections.ArraysKt { *; }
++-keep class kotlin.collections.AbstractMutableMap { *; }
++-keep class kotlin.sequences.SequencesKt___SequencesKt { *; }
++-keep class kotlin.comparisons.ComparisonsKt___ComparisonsJvmKt { *; }
++-keep class kotlinx.coroutines.BuildersKt { *; }
++-keep class kotlinx.coroutines.CoroutineScopeKt { *; }
++-keep class kotlinx.coroutines.JobKt { *; }
++-keep class kotlinx.coroutines.TimeoutKt { *; }
++-keep class kotlinx.coroutines.CoroutineExceptionHandler { *; }
++-keep class kotlinx.coroutines.channels.BufferedChannel$BufferedChannelIterator { *; }
+diff --git a/packages/SystemUI/src/com/android/systemui/dagger/SystemUIModule.java b/packages/SystemUI/src/com/android/systemui/dagger/SystemUIModule.java
+index 57654d8aa51f..eee218be56ff 100644
+--- a/packages/SystemUI/src/com/android/systemui/dagger/SystemUIModule.java
++++ b/packages/SystemUI/src/com/android/systemui/dagger/SystemUIModule.java
+@@ -34,7 +34,11 @@ import com.android.systemui.BootCompleteCache;
+ import com.android.systemui.BootCompleteCacheImpl;
+ import com.android.systemui.CameraProtectionModule;
+ import com.android.systemui.CoreStartable;
++import dagger.Provides;
++import dagger.multibindings.IntoSet;
+ import com.android.systemui.KairosCoreStartableModule;
++import com.android.systemui.statusbar.chips.moto.MotoLiveContentModule;
++import com.android.systemui.statusbar.chips.moto.MotoLiveContentStartable;
+ import com.android.systemui.SystemUISecondaryUserService;
+ import com.android.systemui.activity.ActivityModule;
+ import com.android.systemui.ambient.dagger.AmbientModule;
+@@ -248,6 +252,7 @@ import javax.inject.Named;
+         FlagDependenciesModule.class,
+         FooterActionsModule.class,
+         KairosCoreStartableModule.class,
++        MotoLiveContentModule.class,
+         GestureModule.class,
+         GlobalActionsModule.class,
+         GrowthModule.class,
+@@ -328,6 +333,13 @@ import javax.inject.Named;
+         })
+ public abstract class SystemUIModule {
+ 
++    @Provides
++    @IntoSet
++    static CoreStartable provideMotoLiveContentStartable(MotoLiveContentStartable impl) {
++        return impl;
++    }
++
++
+     @Multibinds
+     @Dependencies
+     abstract Map<Class<?>, Set<Class<? extends CoreStartable>>> startableDependencyMap();
+diff --git a/packages/SystemUI/src/com/android/systemui/lineage/LineageModule.kt b/packages/SystemUI/src/com/android/systemui/lineage/LineageModule.kt
+index 5a0cb1013d88..1bdc037ae60d 100644
+--- a/packages/SystemUI/src/com/android/systemui/lineage/LineageModule.kt
++++ b/packages/SystemUI/src/com/android/systemui/lineage/LineageModule.kt
+@@ -16,6 +16,9 @@
+ 
+ package com.android.systemui.lineage
+ 
++import com.android.systemui.CoreStartable
++import dagger.multibindings.ClassKey
++import com.android.systemui.statusbar.chips.moto.MotoLiveContentStartable
+ import com.android.systemui.qs.QsEventLogger
+ import com.android.systemui.qs.pipeline.shared.TileSpec
+ import com.android.systemui.qs.shared.model.TileCategory
+@@ -38,10 +41,16 @@ import dagger.Binds
+ import dagger.Module
+ import dagger.Provides
+ import dagger.multibindings.IntoMap
++import dagger.multibindings.IntoSet
+ import dagger.multibindings.StringKey
+ 
+ @Module
+ interface LineageModule {
++    @Binds
++    @IntoMap
++    @ClassKey(MotoLiveContentStartable::class)
++    fun bindMotoLiveContentStartable(impl: MotoLiveContentStartable): CoreStartable
++
+     /** Inject AmbientDisplayTile into tileMap in QSModule */
+     @Binds
+     @IntoMap
+diff --git a/packages/SystemUI/src/com/android/systemui/statusbar/chips/moto/LcLog.kt b/packages/SystemUI/src/com/android/systemui/statusbar/chips/moto/LcLog.kt
+new file mode 100644
+index 000000000000..2e1df5bf6181
+--- /dev/null
++++ b/packages/SystemUI/src/com/android/systemui/statusbar/chips/moto/LcLog.kt
+@@ -0,0 +1,59 @@
++package com.android.systemui.statusbar.chips.moto
++
++/**
++ * Log/etapas del injerto de LiveContent: escribe en logcat y en Settings.Global para poder
++ * diagnosticar en el aparato (motolc_stage / motolc_err*).
++ */
++internal object LcLog {
++    private var app: android.content.Context? = null
++
++    fun init(context: android.content.Context) {
++        app = context.applicationContext ?: context
++    }
++
++    fun stage(s: String) {
++        android.util.Log.i("MotoLC", "stage=$s")
++        try {
++            android.provider.Settings.Global.putString(
++                app!!.contentResolver, "motolc_stage", s,
++            )
++        } catch (_: Throwable) {}
++    }
++
++    fun fail(where: String, t: Throwable) {
++        val sw = java.io.StringWriter()
++        val pw = java.io.PrintWriter(sw)
++        pw.println("where=$where")
++        var c: Throwable? = t
++        var i = 0
++        while (c != null && i++ < 12) {
++            pw.println("--- " + c.javaClass.name + ": " + c.message)
++            c = c.cause
++        }
++        t.printStackTrace(pw)
++        pw.flush()
++        val text = sw.toString()
++        android.util.Log.e("MotoLC", text)
++        try {
++            app!!.getSystemService(android.os.DropBoxManager::class.java)
++                .addText("motolc", text)
++        } catch (_: Throwable) {}
++        try {
++            android.provider.Settings.Global.putString(
++                app!!.contentResolver, "motolc_err",
++                if (text.length > 4000) text.substring(0, 4000) else text,
++            )
++            android.provider.Settings.Global.putString(
++                app!!.contentResolver, "motolc_err_" + where,
++                if (text.length > 4000) text.substring(0, 4000) else text,
++            )
++        } catch (_: Throwable) {}
++        try {
++            val f = java.io.File(
++                app!!.createDeviceProtectedStorageContext().filesDir,
++                "moto-dagger.log",
++            )
++            java.io.FileWriter(f, true).use { it.write(text) }
++        } catch (_: Throwable) {}
++    }
++}
+diff --git a/packages/SystemUI/src/com/android/systemui/statusbar/chips/moto/MotoChipOverlay.kt b/packages/SystemUI/src/com/android/systemui/statusbar/chips/moto/MotoChipOverlay.kt
+new file mode 100644
+index 000000000000..ca6e09e38ade
+--- /dev/null
++++ b/packages/SystemUI/src/com/android/systemui/statusbar/chips/moto/MotoChipOverlay.kt
+@@ -0,0 +1,362 @@
++package com.android.systemui.statusbar.chips.moto
++
++import android.content.Context
++import android.content.res.Configuration
++import android.view.WindowInsets
++import android.view.WindowManager
++import androidx.compose.animation.core.LinearEasing
++import androidx.compose.animation.core.animateDpAsState
++import androidx.compose.animation.core.animateFloat
++import androidx.compose.animation.core.infiniteRepeatable
++import androidx.compose.animation.core.rememberInfiniteTransition
++import androidx.compose.animation.core.tween
++import androidx.compose.foundation.Canvas
++import androidx.compose.foundation.Image
++import androidx.compose.foundation.background
++import androidx.compose.foundation.basicMarquee
++import androidx.compose.foundation.clickable
++import androidx.compose.foundation.layout.Box
++import androidx.compose.foundation.layout.Row
++import androidx.compose.foundation.layout.Spacer
++import androidx.compose.foundation.layout.fillMaxHeight
++import androidx.compose.foundation.layout.height
++import androidx.compose.foundation.layout.offset
++import androidx.compose.foundation.layout.padding
++import androidx.compose.foundation.layout.size
++import androidx.compose.foundation.layout.width
++import androidx.compose.foundation.shape.CircleShape
++import androidx.compose.foundation.shape.RoundedCornerShape
++import androidx.compose.material3.MaterialTheme
++import androidx.compose.material3.Surface
++import androidx.compose.material3.Text
++import androidx.compose.runtime.Composable
++import androidx.compose.runtime.LaunchedEffect
++import androidx.compose.runtime.collectAsState
++import androidx.compose.runtime.getValue
++import androidx.compose.runtime.mutableStateOf
++import androidx.compose.runtime.remember
++import androidx.compose.runtime.setValue
++import androidx.compose.ui.Alignment
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.draw.clip
++import androidx.compose.ui.draw.clipToBounds
++import androidx.compose.ui.geometry.CornerRadius
++import androidx.compose.ui.geometry.Offset
++import androidx.compose.ui.geometry.Size
++import androidx.compose.ui.graphics.Color
++import androidx.compose.ui.graphics.ColorFilter
++import androidx.compose.ui.graphics.asImageBitmap
++import androidx.compose.ui.layout.ContentScale
++import androidx.compose.ui.platform.LocalConfiguration
++import androidx.compose.ui.platform.LocalContext
++import androidx.compose.ui.platform.LocalDensity
++import androidx.compose.ui.text.rememberTextMeasurer
++import androidx.compose.ui.text.style.TextOverflow
++import androidx.compose.ui.unit.Dp
++import androidx.compose.ui.unit.dp
++import androidx.core.graphics.drawable.toBitmap
++import java.util.Locale
++import kotlin.math.PI
++import kotlin.math.abs
++import kotlin.math.sin
++import kotlinx.coroutines.delay
++
++/**
++ * PARCHE Moto: chip de LiveContent al estilo de MotoUI 17, pintado por `StatusBarRoot`
++ * dentro de la ventana de la barra de estado.
++ *
++ * ```
++ *  ┌────────────┬──────────┬────────────┐  •   ← punto: hay otra actividad
++ *  │   [cápsula]│  cámara  │contenido   │
++ *  └────────────┴──────────┴────────────┘
++ *   mitad izq.               mitad der.     (mismo ancho: centrado en la cámara)
++ * ```
++ *
++ * - Izquierda, pegada a la cámara: portada del disco (música) o el icono en una cápsula.
++ * - Derecha: música → título unos segundos y luego la onda de audio; cronómetro/llamada →
++ *   tiempo en vivo; resto → texto con marquesina.
++ * - Negro puro, como el agujero de la cámara.
++ */
++@Composable
++fun MotoChipOverlay(modifier: Modifier = Modifier) {
++    val ui by MotoHeadlineState.chip.collectAsState()
++    val chip = ui ?: return
++    val context = LocalContext.current
++    val density = LocalDensity.current
++    // Se relee al girar: en horizontal la cámara ya no está arriba.
++    val orientation = LocalConfiguration.current.orientation
++    val cutout = remember(orientation) { MotoCutout.read(context, orientation) }
++
++    val chipHeight = with(density) {
++        // Altura del cutout menos 6 dp: queda pegado a la cámara.
++        (cutout.bottomPx -
++            (knob(context, "chip_trim", 6) * context.resources.displayMetrics.density).toInt())
++            .coerceAtLeast(1).toDp()
++    }
++    val capsuleHeight = chipHeight - Dimens.CapsuleInset * 2
++    val capsuleWidth = capsuleHeight * Dimens.CapsuleRatio
++    val gap = with(density) { cutout.widthPx.toDp() } + Dimens.CameraMargin * 2
++
++    // Música: el título se ve al aparecer y al cambiar de pista; luego, la onda.
++    var showTitle by remember(chip.key, chip.label) { mutableStateOf(true) }
++    LaunchedEffect(chip.key, chip.label, chip.kind) {
++        if (chip.kind == MotoChipKind.Media) {
++            delay(TITLE_MS)
++            showTitle = false
++        }
++    }
++    val now = rememberNow(ticking = chip.kind == MotoChipKind.Chronometer)
++
++    val style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum")
++    val rightText: String? = when {
++        chip.kind == MotoChipKind.Chronometer -> formatChronometer(chip, now)
++        chip.kind == MotoChipKind.Media && !showTitle -> null // onda de audio
++        else -> chip.label
++    }
++    val measurer = rememberTextMeasurer()
++    // Ancho compacto y estable como el stock: no depende del largo del texto. La música
++    // reserva el ancho de la onda (el título pasa con marquesina en ese mismo espacio, así
++    // el chip ya no nace grande y luego se encoge); el tiempo se mide con ceros; el texto
++    // libre se limita a TextMaxWidth y se desplaza si no cabe.
++    val rightWidth = when (chip.kind) {
++        MotoChipKind.Media -> Dimens.WaveWidth
++        MotoChipKind.Chronometer -> with(density) {
++            measurer.measure(
++                (rightText ?: "00:00").replace(DIGIT, "0"), style, maxLines = 1, softWrap = false,
++            ).size.width.toDp()
++        }
++        MotoChipKind.Text -> with(density) {
++            measurer.measure(rightText ?: "", style, maxLines = 1, softWrap = false)
++                .size.width.toDp()
++        }.coerceAtMost(Dimens.TextMaxWidth)
++    }
++    val chipMaxWidth = knob(context, "chip_maxw", 200).dp
++    val maxHalf = maxOf(Dimens.MinHalf, (chipMaxWidth - gap) / 2)
++    val targetHalf = (maxOf(capsuleWidth, rightWidth) + Dimens.EdgePadding + 1.dp)
++        .coerceIn(Dimens.MinHalf, maxHalf)
++    val half by animateDpAsState(targetHalf, label = "moto_chip_half")
++    val total = half * 2 + gap
++    // Si la cámara no está en el centro de la ventana, el chip se desplaza hasta ella.
++    val shift = with(density) { (cutout.centerXPx - cutout.windowWidthPx / 2).toDp() }
++
++    Box(
++        modifier = modifier.offset(x = shift).height(chipHeight),
++        contentAlignment = Alignment.Center,
++    ) {
++        Surface(
++            modifier = Modifier
++                .width(total)
++                .fillMaxHeight()
++                .clickable { chip.onTap() },
++            shape = RoundedCornerShape(percent = 50),
++            color = Color.Black,
++            contentColor = Color.White,
++        ) {
++            Row(modifier = Modifier.fillMaxHeight(), verticalAlignment = Alignment.CenterVertically) {
++                // Mitad izquierda: portada o icono, pegado a la cámara.
++                Box(
++                    modifier = Modifier
++                        .width(half)
++                        .fillMaxHeight()
++                        .padding(start = Dimens.EdgePadding),
++                    contentAlignment = Alignment.CenterEnd,
++                ) {
++                    LeftCapsule(chip, capsuleWidth, capsuleHeight)
++                }
++                // Hueco de la cámara: nada se dibuja debajo del agujero.
++                Spacer(Modifier.width(gap))
++                // Mitad derecha: desde la cámara hacia afuera.
++                Box(
++                    modifier = Modifier
++                        .width(half)
++                        .fillMaxHeight()
++                        .padding(end = Dimens.EdgePadding),
++                    contentAlignment = Alignment.CenterStart,
++                ) {
++                    if (rightText == null) {
++                        Waveform(
++                            playing = chip.playing,
++                            modifier = Modifier.size(Dimens.WaveWidth, Dimens.WaveHeight),
++                        )
++                    } else {
++                        Text(
++                            text = rightText,
++                            style = style,
++                            maxLines = 1,
++                            softWrap = false,
++                            overflow = TextOverflow.Visible,
++                            modifier = Modifier.clipToBounds().basicMarquee(),
++                        )
++                    }
++                }
++            }
++        }
++        if (chip.more) {
++            // Punto del stock: hay otra actividad en curso.
++            Box(
++                Modifier
++                    .offset(x = total / 2 + Dimens.DotGap + Dimens.DotSize / 2)
++                    .size(Dimens.DotSize)
++                    .background(Color.Black, CircleShape),
++            )
++        }
++    }
++}
++
++/** Portada recortada en cápsula, o el icono blanco sobre una cápsula gris (o de color). */
++@Composable
++private fun LeftCapsule(chip: MotoChipUi, width: Dp, height: Dp) {
++    val art = chip.art
++    if (art != null) {
++        val image = remember(art) { art.asImageBitmap() }
++        Image(
++            bitmap = image,
++            contentDescription = null,
++            contentScale = ContentScale.Crop,
++            modifier = Modifier.size(width, height).clip(RoundedCornerShape(percent = 50)),
++        )
++        return
++    }
++    val background = chip.accent?.let { Color(it.toInt()) } ?: CAPSULE_GRAY
++    Box(
++        modifier = Modifier.size(width, height).background(background, RoundedCornerShape(percent = 50)),
++        contentAlignment = Alignment.Center,
++    ) {
++        val drawable = chip.drawable
++        if (drawable != null) {
++            val icon = remember(drawable) { drawable.toBitmap(48, 48).asImageBitmap() }
++            Image(
++                bitmap = icon,
++                contentDescription = null,
++                colorFilter = ColorFilter.tint(Color.White),
++                modifier = Modifier.size(Dimens.IconSize),
++            )
++        }
++    }
++}
++
++/** Onda de audio: barras animadas si suena, puntos quietos en pausa. */
++@Composable
++private fun Waveform(playing: Boolean, modifier: Modifier) {
++    if (!playing) {
++        Bars(modifier) { PAUSED_LEVEL }
++        return
++    }
++    val transition = rememberInfiniteTransition(label = "moto_wave")
++    val phase by transition.animateFloat(
++        initialValue = 0f,
++        targetValue = (2 * PI).toFloat(),
++        animationSpec = infiniteRepeatable(tween(WAVE_PERIOD_MS, easing = LinearEasing)),
++        label = "moto_wave_phase",
++    )
++    // `phase` se lee al dibujar: solo se repinta el Canvas, no se recompone.
++    Bars(modifier) { i -> 0.3f + 0.7f * abs(sin(phase + i * 0.8f)) * envelope(i) }
++}
++
++@Composable
++private fun Bars(modifier: Modifier, level: (Int) -> Float) {
++    Canvas(modifier) {
++        val step = size.width / BARS
++        val barWidth = step * 0.45f
++        for (i in 0 until BARS) {
++            val h = (size.height * level(i)).coerceAtLeast(barWidth)
++            drawRoundRect(
++                color = Color.White,
++                topLeft = Offset(i * step + (step - barWidth) / 2, (size.height - h) / 2),
++                size = Size(barWidth, h),
++                cornerRadius = CornerRadius(barWidth / 2),
++            )
++        }
++    }
++}
++
++/** Las barras del centro son más altas que las de las orillas. */
++private fun envelope(i: Int): Float = 1f - abs(i - (BARS - 1) / 2f) / BARS
++
++/** Hora actual que avanza cada segundo exacto mientras `ticking` sea true. */
++@Composable
++private fun rememberNow(ticking: Boolean): Long {
++    var now by remember { mutableStateOf(System.currentTimeMillis()) }
++    LaunchedEffect(ticking) {
++        while (ticking) {
++            now = System.currentTimeMillis()
++            delay(1_000L - now % 1_000L)
++        }
++    }
++    return now
++}
++
++/** `mm:ss` (o `h:mm:ss`) desde `Notification.when`, hacia arriba o hacia atrás. */
++private fun formatChronometer(chip: MotoChipUi, now: Long): String {
++    val millis = if (chip.countDown) chip.chronometerBase - now else now - chip.chronometerBase
++    val seconds = millis.coerceAtLeast(0L) / 1_000L
++    val h = seconds / 3_600
++    val m = seconds % 3_600 / 60
++    val s = seconds % 60
++    return if (h > 0) String.format(Locale.ROOT, "%d:%02d:%02d", h, m, s)
++    else String.format(Locale.ROOT, "%02d:%02d", m, s)
++}
++
++/** Geometría del cutout superior (la cámara), en píxeles. */
++private data class MotoCutout(
++    val centerXPx: Int,
++    val widthPx: Int,
++    val bottomPx: Int,
++    val windowWidthPx: Int,
++) {
++    companion object {
++        fun read(context: Context, orientation: Int): MotoCutout {
++            val metrics = context.getSystemService(WindowManager::class.java).currentWindowMetrics
++            val windowWidth = metrics.bounds.width()
++            val insets = metrics.windowInsets
++            val top = insets.displayCutout?.boundingRectTop?.takeUnless { it.isEmpty }
++                ?.takeIf { orientation != Configuration.ORIENTATION_LANDSCAPE }
++            val bottom = insets.getInsets(WindowInsets.Type.displayCutout()).top
++                .takeIf { it > 0 } ?: (context.resources.displayMetrics.density * 40).toInt()
++            return MotoCutout(
++                // Sin cámara arriba (horizontal): chip centrado y sin hueco.
++                centerXPx = top?.centerX() ?: (windowWidth / 2),
++                widthPx = top?.width() ?: 0,
++                bottomPx = bottom,
++                windowWidthPx = windowWidth,
++            )
++        }
++    }
++}
++
++/** Medidas del chip. */
++/** Perillas del chip en runtime (Settings.Global) para iterar sin recompilar. */
++private fun knob(context: android.content.Context, key: String, def: Int): Int = try {
++    android.provider.Settings.Global.getInt(context.contentResolver, "motolc_$key", def)
++} catch (_: Throwable) {
++    def
++}
++
++private object Dimens {
++    /** Ancho máximo total: no invade las pills de las orillas. */
++    val MaxWidth = 200.dp
++    /** Ancho mínimo de cada mitad. */
++    val MinHalf = 36.dp
++    /** Separación entre el agujero de la cámara y el contenido. */
++    val CameraMargin = 4.dp
++    /** Relleno en los extremos exteriores. */
++    val EdgePadding = 8.dp
++    /** Margen entre el borde del chip y la cápsula de la izquierda (arriba/abajo). */
++    val CapsuleInset = 5.dp
++    /** Ancho de la cápsula = alto × 1,5 (proporción del stock). */
++    const val CapsuleRatio = 1.5f
++    val IconSize = 16.dp
++    val WaveWidth = 34.dp
++    val WaveHeight = 14.dp
++    /** Ancho máximo del texto libre a la derecha (llamada marcando, etc.). */
++    val TextMaxWidth = 56.dp
++    val DotSize = 6.dp
++    val DotGap = 6.dp
++}
++
++private val CAPSULE_GRAY = Color(0xFF2C2C30)
++private val DIGIT = Regex("\\d")
++private const val TITLE_MS = 2_500L
++private const val WAVE_PERIOD_MS = 900
++private const val BARS = 9
++private const val PAUSED_LEVEL = 0.18f
+diff --git a/packages/SystemUI/src/com/android/systemui/statusbar/chips/moto/MotoHeadlineHost.kt b/packages/SystemUI/src/com/android/systemui/statusbar/chips/moto/MotoHeadlineHost.kt
+new file mode 100644
+index 000000000000..08dcc61c4323
+--- /dev/null
++++ b/packages/SystemUI/src/com/android/systemui/statusbar/chips/moto/MotoHeadlineHost.kt
+@@ -0,0 +1,1604 @@
++package com.android.systemui.statusbar.chips.moto
++
++import androidx.compose.foundation.gestures.detectHorizontalDragGestures
++import androidx.compose.foundation.gestures.detectTapGestures
++import android.app.ActivityOptions
++import android.app.Notification
++import android.app.PendingIntent
++import android.content.ContentResolver
++import android.content.Context
++import android.content.res.Resources
++import android.graphics.Bitmap
++import android.graphics.PixelFormat
++import android.graphics.drawable.BitmapDrawable
++import android.graphics.drawable.Drawable
++import android.media.MediaMetadata
++import android.media.session.MediaController
++import android.media.session.MediaSession
++import android.media.session.PlaybackState
++import android.os.Handler
++import android.os.Looper
++import android.provider.Settings
++import android.service.notification.StatusBarNotification
++import android.util.AttributeSet
++import android.util.Log
++import android.view.Display
++import android.view.Gravity
++import android.view.View
++import android.view.WindowInsets
++import android.view.WindowManager
++import android.widget.FrameLayout
++import android.widget.RemoteViews
++import androidx.compose.foundation.clickable
++import androidx.compose.foundation.Canvas
++import androidx.compose.foundation.Image
++import androidx.compose.foundation.background
++import androidx.compose.foundation.layout.fillMaxWidth
++import androidx.compose.foundation.shape.CircleShape
++import androidx.compose.runtime.LaunchedEffect
++import androidx.compose.ui.draw.clip
++import androidx.compose.ui.geometry.Offset
++import androidx.compose.ui.graphics.Brush
++import androidx.compose.ui.graphics.StrokeCap
++import androidx.compose.ui.graphics.asImageBitmap
++import androidx.compose.ui.layout.ContentScale
++import androidx.compose.ui.text.style.TextOverflow
++import androidx.compose.foundation.layout.Arrangement
++import androidx.compose.foundation.layout.Box
++import androidx.compose.foundation.layout.Column
++import androidx.compose.foundation.layout.Row
++import androidx.compose.foundation.layout.Spacer
++import androidx.compose.foundation.layout.height
++import androidx.compose.foundation.layout.padding
++import androidx.compose.foundation.layout.size
++import androidx.compose.foundation.layout.width
++import androidx.compose.foundation.layout.widthIn
++import androidx.compose.foundation.shape.RoundedCornerShape
++import androidx.compose.material3.LocalContentColor
++import androidx.compose.material3.MaterialTheme
++import androidx.compose.material3.Surface
++import androidx.compose.material3.Text
++import androidx.compose.runtime.Composable
++import androidx.compose.runtime.DisposableEffect
++import androidx.compose.runtime.getValue
++import androidx.compose.runtime.mutableStateOf
++import androidx.compose.runtime.remember
++import androidx.compose.runtime.setValue
++import androidx.compose.ui.Alignment
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.graphics.Color
++import androidx.compose.ui.platform.ComposeView
++import androidx.compose.ui.unit.dp
++import androidx.compose.ui.viewinterop.AndroidView
++import androidx.lifecycle.Lifecycle
++import androidx.lifecycle.LifecycleOwner
++import androidx.lifecycle.LifecycleRegistry
++import androidx.lifecycle.setViewTreeLifecycleOwner
++import androidx.savedstate.SavedStateRegistry
++import androidx.savedstate.SavedStateRegistryController
++import androidx.savedstate.SavedStateRegistryOwner
++import androidx.savedstate.setViewTreeSavedStateRegistryOwner
++import com.android.systemui.common.shared.model.ContentDescription
++import com.android.systemui.common.shared.model.Icon
++import com.android.systemui.common.ui.compose.Icon as IconView
++import com.android.systemui.shade.domain.interactor.ShadeInteractor
++import com.android.systemui.statusbar.notification.collection.NotificationEntry
++import com.android.systemui.statusbar.notification.collection.notifcollection.CommonNotifCollection
++import com.android.systemui.statusbar.notification.collection.notifcollection.NotifCollectionListener
++import java.lang.reflect.Proxy
++import kotlin.coroutines.cancellation.CancellationException
++import kotlin.jvm.functions.Function0
++import kotlin.jvm.functions.Function2
++import kotlinx.coroutines.CoroutineScope
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.Job
++import kotlinx.coroutines.delay
++import kotlinx.coroutines.flow.MutableStateFlow
++import kotlinx.coroutines.flow.collect
++import kotlinx.coroutines.flow.combine
++import kotlinx.coroutines.flow.update
++import kotlinx.coroutines.launch
++import androidx.compose.ui.input.pointer.pointerInput
++import androidx.compose.foundation.gestures.detectVerticalDragGestures
++
++/**
++ * PARCHE Moto: host del "headline" de LiveContent con el Compose **de Moto**
++ * (`motolc_headline=3`).
++ *
++ * En el SystemUI de Moto el chip es el headline de la barra de estado y vive dentro del
++ * árbol Compose de Moto (`StatusBarRoot` → `LiveContentHeadline.Content(...)`). Ese árbol
++ * no se puede meter en el StatusBarRoot de Lineage (Compose de versiones distintas), así
++ * que se aloja en un `ComposeView` de la copia hija de Compose, en su propia ventana
++ * encima de la barra de estado. La frontera que cruza es View/Context, igual que el resto
++ * del injerto.
++ */
++class MotoHeadlineHost(
++    private val loader: ClassLoader,
++    private val res: Context,
++    private val rootVm: Any,
++    private val eduVm: Any,
++    private val metrics: Any,
++    private val interactor: Any,
++    private val deps: MotoLiveContentStartable,
++) {
++    private var headline: Any? = null
++    private var view: View? = null
++    private var owner: Owner? = null
++
++    fun start() {
++        // Interruptor de desarrollo: con motolc_headline=0 no se monta el headline (así se
++        // puede probar el resto del injerto sin la frontera de Compose).
++        if (Settings.Global.getInt(res.contentResolver, "motolc_headline", 1) == 0) {
++            LcLog.stage("headline_off")
++            return
++        }
++        // Las instancias por pantalla salen del subcomponente de la pantalla 0, así el
++        // headline ve exactamente las mismas que la barra de estado real.
++        val sub = deps.perDisplaySubcomponents.get().getOrDefault(Display.DEFAULT_DISPLAY)
++        val headlineVm = new(
++            LC + "ui.viewmodel.LiveContentHeadlineViewModel",
++            res,
++            deps.mainContext,
++            deps.appScope,
++            sub.statusBarWindowStateController,
++            sub.statusBarVisibilityInteractor,
++            deps.configurationInteractor.get(),
++            interactor,
++            deps.screenCaptureUiInteractor.get(),
++            sub.ongoingActivityChipsViewModel,
++            eduVm,
++            metrics,
++        )
++
++        // LiveContentHeadline no tiene constructor: se rellena como hace StatusBarRootFactory.
++        val hlCls = loader.loadClass(LC + "ui.compose.LiveContentHeadline")
++        val hl = allocate(hlCls)
++        set(hl, "rootViewModel", rootVm)
++        set(hl, "headlineViewModel", headlineVm)
++        // El mediaViewModel solo crea un MutableStateFlow: el lambda sintético es autónomo.
++        // R8 le quitó el constructor, así que se instancia sin ctor.
++        val lamCls = loader.loadClass(LC + "ui.compose.LiveContentHeadline\$\$ExternalSyntheticLambda0")
++        @Suppress("UNCHECKED_CAST")
++        val lam = allocate(lamCls) as Function0<Any>
++        set(hl, "mediaViewModel\$delegate", lazy<Any> { lam.invoke() })
++        headline = hl
++
++        val iconStore = deps.statusBarIconViewStore.get()
++        val modCls = loader.loadClass("androidx.compose.ui.Modifier")
++        val modifier = modCls.getField("Companion").get(null)
++        val composerCls = loader.loadClass("androidx.compose.runtime.Composer")
++        val iconStoreCls = loader.loadClass(
++            "com.android.systemui.statusbar.notification.icon.ui.viewbinder" +
++                ".NotificationIconContainerViewBinder\$IconViewStore")
++        val content = hlCls.getMethod(
++            "Content", iconStoreCls, modCls, composerCls, Int::class.javaPrimitiveType)
++
++        val body = object : Function2<Any?, Int, Unit> {
++            override fun invoke(composer: Any?, changed: Int) {
++                // Se llama en cada composición: distingue "no dibuja" de "no hay nada que dibujar".
++                Log.i(TAG, "headline compose")
++                content.invoke(hl, iconStore, modifier, composer, 0)
++            }
++        }
++
++        // Diagnóstico: qué classloader resuelve el runtime de Compose.
++        val sskCls = loader.loadClass("androidx.compose.runtime.SnapshotStateKt")
++        Log.i(
++            TAG,
++            "diag ssk=${sskCls.classLoader} hl=${hlCls.classLoader} " +
++                "collectAsState=${sskCls.declaredMethods.count { it.name == "collectAsState" }}")
++
++        val cvCls = loader.loadClass("androidx.compose.ui.platform.ComposeView")
++        val cv = cvCls
++            .getConstructor(Context::class.java, AttributeSet::class.java, Int::class.javaPrimitiveType)
++            .newInstance(res, null, 0) as View
++        // El lambda que cruza debe ser de las interfaces de función del lado hijo
++        // (Compose de Moto), no del padre: se pasa un proxy.
++        val childFn2 = loader.loadClass("kotlin.jvm.functions.Function2")
++        val bodyProxy = Proxy.newProxyInstance(loader, arrayOf(childFn2)) { _, method, args ->
++            when (method.name) {
++                "invoke" -> body.invoke(args?.getOrNull(0), (args?.getOrNull(1) as? Int) ?: 0)
++                "toString" -> "MotoHeadlineBody"
++                "hashCode" -> System.identityHashCode(body)
++                "equals" -> false
++                else -> null
++            }
++        }
++
++        // R8 renombra setContent (p. ej. setContent$2): se busca por firma.
++        val setContent = cvCls.declaredMethods.firstOrNull { m ->
++            m.name.startsWith("setContent") && m.parameterTypes.size == 1
++        } ?: error("ComposeView.setContent no encontrado: " +
++            cvCls.declaredMethods.joinToString { it.name })
++        setContent.invoke(cv, bodyProxy)
++
++        // Los owners deben estar puestos ANTES de addView: el ComposeView los busca al
++        // adjuntarse y lanza IllegalStateException si no están.
++        val o = Owner()
++        cv.setViewTreeLifecycleOwner(o)
++        cv.setViewTreeSavedStateRegistryOwner(o)
++        o.start()
++        owner = o
++        view = cv
++
++        val wm = res.getSystemService(WindowManager::class.java)
++        val lp = WindowManager.LayoutParams(
++            WindowManager.LayoutParams.WRAP_CONTENT,
++            statusBarHeight(),
++            // Overlay (como la ventana de expand de Moto): queda por encima de la barra de
++            // estado, así el toque sobre el chip llega a la vista.
++            WindowManager.LayoutParams.TYPE_STATUS_BAR_ADDITIONAL,
++            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
++                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
++                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
++            PixelFormat.TRANSLUCENT,
++        ).apply {
++            gravity = Gravity.TOP or Gravity.START
++            title = "MotoHeadline"
++            layoutInDisplayCutoutMode =
++                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
++        }
++        wm.addView(cv, lp)
++        cv.viewTreeObserver.addOnGlobalLayoutListener {
++            Log.i(TAG, "headline w=${cv.width} h=${cv.height}")
++        }
++        LcLog.stage("headline_ok")
++    }
++
++    private fun statusBarHeight(): Int {
++        val id = res.resources.getIdentifier("status_bar_height", "dimen", "android")
++        return if (id != 0) res.resources.getDimensionPixelSize(id) else 0
++    }
++
++    private fun new(className: String, vararg args: Any?): Any {
++        val cls = loader.loadClass(className)
++        val ctor = cls.declaredConstructors
++            .singleOrNull { !it.isSynthetic && it.parameterCount == args.size }
++            ?: error("$className: constructores=" +
++                cls.declaredConstructors.joinToString { it.parameterTypes.contentToString() })
++        ctor.isAccessible = true
++        return ctor.newInstance(*args)
++    }
++
++    private fun allocate(cls: Class<*>): Any {
++        val unsafeCls = Class.forName("sun.misc.Unsafe")
++        val unsafe = unsafeCls.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null)
++        return unsafeCls.getMethod("allocateInstance", Class::class.java).invoke(unsafe, cls)!!
++    }
++
++    private fun set(o: Any, field: String, value: Any?) {
++        o.javaClass.getDeclaredField(field).apply { isAccessible = true }.set(o, value)
++    }
++
++    /** Owners que espera el Compose de Moto (se cargan del padre: mismas clases que ve). */
++    private class Owner : LifecycleOwner, SavedStateRegistryOwner {
++        private val registry = LifecycleRegistry(this)
++        // Orden obligatorio: performAttach() antes de performRestore(), y el lifecycle
++        // todavía en INITIALIZED. Luego se sube a RESUMED.
++        private val savedState = SavedStateRegistryController.create(this).apply {
++            performAttach()
++            performRestore(null)
++        }
++
++        override val lifecycle: Lifecycle get() = registry
++        override val savedStateRegistry: SavedStateRegistry get() = savedState.savedStateRegistry
++
++        fun start() {
++            registry.currentState = Lifecycle.State.RESUMED
++        }
++    }
++
++    private companion object {
++        const val TAG = "MotoLC"
++        const val LC = "com.motorola.systemui.notification.livecontent."
++    }
++}
++
++/**
++ * Datos que el injerto publica para que la barra de estado (Compose de Lineage) pinte el
++ * chip. Así el toque lo maneja la ventana de la barra y no una ventana aparte.
++ */
++data class MotoChipUi(
++    /** Clave de la notificación: reinicia el título de música al cambiar de actividad. */
++    val key: String,
++    /** Texto: título de la pista, `shortCriticalText` o título de la notificación. */
++    val label: String,
++    val drawable: Drawable?,
++    /** Color de la cápsula del icono (call azul, screenrecord rojo…); null = gris. */
++    val accent: Long?,
++    val kind: MotoChipKind = MotoChipKind.Text,
++    /** Portada del disco (solo música). */
++    val art: Bitmap? = null,
++    /** Música: si está sonando (la onda se anima) o en pausa (puntos quietos). */
++    val playing: Boolean = false,
++    /** Cronómetro: `Notification.when` y si cuenta hacia atrás. */
++    val chronometerBase: Long = 0L,
++    val countDown: Boolean = false,
++    /** Hay otra actividad en curso: se pinta el punto junto al chip. */
++    val more: Boolean = false,
++    val onTap: () -> Unit,
++)
++
++/** Qué va a la derecha de la cámara. */
++enum class MotoChipKind {
++    /** Texto con marquesina. */
++    Text,
++    /** Música: el título unos segundos y luego la onda de audio. */
++    Media,
++    /** Tiempo en vivo (cronómetro, llamada) a partir de `Notification.when`. */
++    Chronometer,
++}
++
++/** Estado compartido con `StatusBarRoot`. */
++object MotoHeadlineState {
++    /** Hay chip: la barra oculta el contenido superior que le estorba. */
++    val visible = MutableStateFlow(false)
++    /** Chip a pintar por la barra de estado; null = oculto. */
++    val chip = MutableStateFlow<MotoChipUi?>(null)
++    val shadeExpanded = MutableStateFlow(false)
++}
++
++/**
++ * PARCHE Moto: headline de LiveContent dibujado con el Compose **de Lineage**
++ * (`motolc_headline=1`, por defecto).
++ *
++ * El headline original es Compose propio de Moto y no puede ejecutarse sobre el Compose de
++ * Lineage (frontera de versiones de Composer). Aquí se alimenta directamente de las
++ * notificaciones elegibles de Lineage (`motorola.notification.liveContentNotification` o
++ * `isPromotedOngoing()`), porque los `viewPacks` de Moto los crea una clase suya
++ * (`NotificationRowContentBinderImpl$Companion`) que en Lineage queda sombreada.
++ *
++ * El chip lo pinta `StatusBarRoot` a partir de [MotoHeadlineState]; esta clase pone además
++ * el peek y la tarjeta expandida, cada uno en su ventana.
++ */
++class MotoHeadlineLineage(
++    private val context: Context,
++    private val interactor: Any,
++    private val notifCollection: CommonNotifCollection,
++    private val scope: CoroutineScope,
++    private val repo: Any,
++    private val shadeInteractor: ShadeInteractor,
++    /** Contexto con los recursos de Moto (`moto-res.apk`), para iconos, colores y RemoteViews. */
++    private val stockRes: Context,
++    /** Lazy<HeadsUpManager> de Lineage: el live content usa peek, no heads-up. */
++    private val headsUpManagerLazy: Any? = null,
++    /** true si el keyguard está mostrándose (lo provee el injerto). */
++    private val keyguardShowing: () -> Boolean = { false },
++) {
++    private val entries = MutableStateFlow<List<NotificationEntry>>(emptyList())
++    /** Sube con cada actualización de una notificación ya presente. */
++    private val revision = MutableStateFlow(0L)
++    /** Un MediaController por sesión, para leer portada, título y estado sin recrearlo. */
++    private val controllers = HashMap<MediaSession.Token, MediaController>()
++    private val windowManager = context.getSystemService(WindowManager::class.java)
++    private val density get() = context.resources.displayMetrics.density
++
++    /** Perillas visuales en runtime (Settings.Global) para iterar sin recompilar. */
++    private fun knob(key: String, def: Int): Int = try {
++        android.provider.Settings.Global.getInt(context.contentResolver, "motolc_$key", def)
++    } catch (_: Throwable) {
++        def
++    }
++
++    private var lastShownKey: String? = null
++    private var peekRoot: Root? = null
++    private var peekKey: String? = null
++    private var peekJob: Job? = null
++    private var openedCardKey: String? = null
++    private var cardRoot: Root? = null
++    private var cardKey: String? = null
++
++    /**
++     * Cada evento reconcilia la lista con la colección real de notificaciones: así una
++     * actividad que terminó no se queda pegada aunque se haya perdido un evento. Se conserva
++     * el orden de llegada (la más antigua es la que ocupa el chip).
++     */
++    private val listener = object : NotifCollectionListener {
++        override fun onEntryAdded(entry: NotificationEntry) = sync()
++
++        override fun onEntryRemoved(entry: NotificationEntry, reason: Int) =
++            sync(removedKey = entry.key)
++
++        override fun onEntryUpdated(entry: NotificationEntry) {
++            sync()
++            // La entrada es el mismo objeto con otro contenido (pausa, otra pista, otro
++            // texto): la lista sale "igual" y StateFlow no emitiría, así que se avisa aparte.
++            revision.update { it + 1 }
++        }
++    }
++
++    private fun sync(removedKey: String? = null) {
++        val live = notifCollection.allNotifs
++            .filter { it.key != removedKey }
++            .associateBy { it.key }
++        entries.update { old ->
++            val kept = old.mapNotNull { live[it.key] }
++            val keptKeys = kept.mapTo(HashSet()) { it.key }
++            kept + live.values.filter { it.key !in keptKeys }
++        }
++    }
++
++    fun start() {
++        notifCollection.addCollectionListener(listener)
++        sync()
++
++        scope.launch(Dispatchers.Main.immediate) {
++            try {
++                combine(entries, shadeInteractor.isShadeAnyExpanded, revision) { list, expanded, _ ->
++                    list to expanded
++                }
++                    .collect { (list, expanded) -> onState(list, expanded) }
++            } catch (e: CancellationException) {
++                throw e
++            } catch (t: Throwable) {
++                LcLog.fail("headline_state", t)
++            }
++        }
++
++        LcLog.stage("headline_chip_in_bar")
++    }
++
++    /**
++     * Como el stock: el chip no rota. Muestra la actividad más antigua y, si hay más, un punto
++     * a su lado.
++     */
++    private fun onState(list: List<NotificationEntry>, expanded: Boolean) {
++        LcLog.stage("headline_state_${expanded}_${list.size}")
++        MotoHeadlineState.shadeExpanded.value = expanded
++
++        val candidates = if (expanded) emptyList() else list.filter(::eligible)
++        // Cuando la actividad termina (o deja de ser elegible), su tarjeta y su peek mueren
++        // con ella.
++        val liveKeys = candidates.mapTo(HashSet()) { it.key }
++        if (cardKey != null && cardKey !in liveKeys) dismissExpandCard()
++        if (peekKey != null && liveKeys.isNotEmpty() && peekKey !in liveKeys) dismissPeek()
++
++        // Mientras la tarjeta de una actividad está abierta, el chip muestra la siguiente
++        // (como el stock); si no hay otra, el chip se esconde.
++        val chipCandidate = candidates.firstOrNull { it.key != openedCardKey }
++        val state = chipCandidate?.let(::chipOf)
++        // Respaldo: el supresor ya evita el heads-up; si alguno se coló, se retira.
++        candidates.forEach { dismissHeadsUpKey(headsUpManagerLazy, it.key) }
++        if (state != null && state.entry.key != lastShownKey) {
++            lastShownKey = state.entry.key
++            if (state.usePeek && cardRoot == null && !onLockscreen()) showPeek(state)
++        }
++
++        if (state == null) lastShownKey = null
++        MotoHeadlineState.visible.value = state != null || cardRoot != null
++        MotoHeadlineState.chip.value = state?.let { chipUiOf(it, more = candidates.size > 1) }
++        trimControllers(list)
++    }
++
++    private fun chipUiOf(state: ChipState, more: Boolean): MotoChipUi {
++        val n = state.entry.sbn.notification
++        val extras = n.extras
++        val media = mediaInfo(n)
++        val shortText = extras?.getCharSequence(EXTRA_SHORT_CRITICAL_TEXT)?.toString()
++        val chronometer = extras?.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER, false) == true
++        val kind = when {
++            media != null -> MotoChipKind.Media
++            shortText == null && chronometer -> MotoChipKind.Chronometer
++            else -> MotoChipKind.Text
++        }
++        // Visualización como en la notificación: su icono grande y, si no hay, el pequeño;
++        // el icono de tipo del stock queda solo como respaldo.
++        val notifDrawable: Drawable? = try {
++            n.largeIcon?.let { BitmapDrawable(context.resources, it) }
++                ?: n.smallIcon?.loadDrawable(context)
++        } catch (_: Throwable) {
++            null
++        }
++        return MotoChipUi(
++            key = state.entry.key,
++            label = media?.title ?: shortText ?: state.label,
++            drawable = notifDrawable ?: (state.icon as? Icon.Loaded)?.drawable,
++            accent = state.accent,
++            kind = kind,
++            art = media?.art ?: n.largeIcon,
++            playing = media?.playing ?: false,
++            chronometerBase = n.`when`,
++            countDown = extras?.getBoolean(Notification.EXTRA_CHRONOMETER_COUNT_DOWN, false) == true,
++            more = more,
++        ) { requestExpand(state.entry) }
++    }
++
++    private class MediaInfo(val title: String?, val art: Bitmap?, val playing: Boolean)
++
++    /** Portada, título y estado desde la MediaSession de la notificación; null si no hay. */
++    private fun mediaInfo(n: Notification): MediaInfo? {
++        val token = mediaToken(n) ?: return null
++        val controller = try {
++            controllers.getOrPut(token) { MediaController(context, token) }
++        } catch (t: Throwable) {
++            LcLog.fail("chip_media", t)
++            return null
++        }
++        val meta = controller.metadata
++        val art = meta?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
++            ?: meta?.getBitmap(MediaMetadata.METADATA_KEY_ART)
++            ?: meta?.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON)
++            ?: largeIconBitmap(n)
++        val title = meta?.getString(MediaMetadata.METADATA_KEY_TITLE)
++            ?: n.extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString()
++        val playing = controller.playbackState?.state?.let { it in PLAYING_STATES } == true
++        return MediaInfo(title, art, playing)
++    }
++
++    private fun mediaToken(n: Notification): MediaSession.Token? =
++        try {
++            n.extras?.getParcelable(Notification.EXTRA_MEDIA_SESSION, MediaSession.Token::class.java)
++        } catch (_: Throwable) {
++            null
++        }
++
++    private fun largeIconBitmap(n: Notification): Bitmap? =
++        try {
++            (n.getLargeIcon()?.loadDrawable(context) as? BitmapDrawable)?.bitmap
++        } catch (_: Throwable) {
++            null
++        }
++
++    /** Suelta los MediaController de sesiones que ya no tienen notificación. */
++    private fun trimControllers(list: List<NotificationEntry>) {
++        if (controllers.isEmpty()) return
++        val alive = list.mapNotNullTo(HashSet()) { mediaToken(it.sbn.notification) }
++        controllers.keys.retainAll(alive)
++    }
++
++    private fun requestExpand(entry: NotificationEntry) {
++        try {
++            repo.javaClass
++                .getMethod(
++                    "requestExpandNotification",
++                    NotificationEntry::class.java,
++                    Boolean::class.javaPrimitiveType,
++                    Boolean::class.javaPrimitiveType,
++                )
++                .invoke(repo, entry, true, true)
++            LcLog.stage("headline_tap")
++        } catch (t: Throwable) {
++            LcLog.fail("headline_tap", t)
++        }
++        showExpandCard(entry)
++    }
++
++    // ---- Peek ---------------------------------------------------------------------------
++
++    /** Peek del stock: mini-tarjeta con peekTitle/peekContent durante ~3 s. */
++    private fun showPeek(state: ChipState) {
++        dismissPeek()
++        val root = Root(context)
++        root.compose.setContent { PeekCard(state) }
++        val params = overlayParams(
++            title = "MotoLivePeek",
++            // Debajo del chip/barra: así se ve y recibe los toques.
++            y = cutoutBottomPx() + dpToPx(knob("peek_y", 4).toFloat()),
++        )
++        try {
++            windowManager.addView(root, params)
++            peekRoot = root
++            peekKey = state.entry.key
++            LcLog.stage("peek_ok_y" + params.y)
++            peekJob = scope.launch(Dispatchers.Main.immediate) {
++                delay(PEEK_MS)
++                dismissPeek()
++            }
++        } catch (t: Throwable) {
++            LcLog.fail("peek", t)
++        }
++    }
++
++    private fun dismissPeek() {
++        peekJob?.cancel()
++        peekJob = null
++        peekRoot?.let(::removeWindow)
++        peekRoot = null
++        peekKey = null
++    }
++
++    /** Swipe hacia arriba: en la tarjeta la cierra; en el peek lo estira a tarjeta. */
++    @Composable
++    private fun Modifier.swipeUpToClose(onUp: () -> Unit): Modifier {
++        val threshold = with(androidx.compose.ui.platform.LocalDensity.current) { 28.dp.toPx() }
++        return this.pointerInput(Unit) {
++            var total = 0f
++            detectVerticalDragGestures(
++                onVerticalDrag = { _, dy -> total += dy },
++                onDragEnd = {
++                    if (total < -threshold) onUp()
++                    total = 0f
++                },
++                onDragCancel = { total = 0f },
++            )
++        }
++    }
++
++    @Composable
++    private fun PeekCard(state: ChipState) {
++        Surface(
++            shape = RoundedCornerShape(percent = 50),
++            color = Color.Black,
++            contentColor = Color.White,
++            modifier = Modifier.swipeUpToClose {
++                requestExpand(state.entry)
++                dismissPeek()
++            },
++            onClick = {
++                requestExpand(state.entry)
++                dismissPeek()
++            },
++        ) {
++            Row(
++                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
++                verticalAlignment = Alignment.CenterVertically,
++            ) {
++                state.icon?.let {
++                    IconView(it, modifier = Modifier.size(16.dp), tint = LocalContentColor.current)
++                    Spacer(Modifier.width(8.dp))
++                }
++                Column {
++                    Text(
++                        text = state.peekTitle ?: state.label,
++                        style = MaterialTheme.typography.labelMedium,
++                        maxLines = 1,
++                    )
++                    state.peekText?.let {
++                        Text(text = it, style = MaterialTheme.typography.labelSmall, maxLines = 1)
++                    }
++                }
++            }
++        }
++    }
++
++    // ---- Tarjeta expandida --------------------------------------------------------------
++
++    /** PARCHE Moto: tarjeta expandida propia (Compose de Lineage) al tocar el chip. */
++    private fun showExpandCard(entry: NotificationEntry) {
++        dismissExpandCard()
++        if (onLockscreen()) {
++            LcLog.stage("card_locked")
++            return
++        }
++        val notification = entry.sbn.notification
++        val root = Root(context)
++        root.onOutsideTouch = ::dismissExpandCard
++        root.compose.setContent { ExpandCard(entry.sbn, onClose = ::dismissExpandCard) }
++        val params = overlayParams(
++            title = "MotoLiveCard",
++            y = cutoutBottomPx() - dpToPx(knob("card_y", 20).toFloat()),
++            extraFlags = WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH,
++        ).apply {
++            // Ancho exacto en px (12 dp de margen salvo el tope card_maxw).
++            val dm = context.resources.displayMetrics
++            val side = (CARD_SIDE_MARGIN_DP * dm.density).toInt()
++            width = minOf(
++                (knob("card_maxw", 400) * dm.density).toInt(),
++                dm.widthPixels - 2 * side,
++            )
++        }
++        try {
++            windowManager.addView(root, params)
++            cardRoot = root
++            cardKey = entry.key
++            openedCardKey = entry.key
++            revision.update { it + 1 }
++            LcLog.stage("card_ok")
++        } catch (t: Throwable) {
++            LcLog.fail("card", t)
++        }
++    }
++
++    private fun dismissExpandCard() {
++        dismissPeek()
++        cardRoot?.let(::removeWindow)
++        cardRoot = null
++        cardKey = null
++        openedCardKey = null
++        revision.update { it + 1 }
++    }
++
++    /**
++     * Tarjeta expandida al estilo de MotoUI 17 (ver docs/referencia_moto_live.png):
++     * negra, casi a lo ancho de la pantalla, esquinas grandes, pegada al chip.
++     * - Cabecera: icono de la app + "App · subtítulo".
++     * - Música: portada de fondo oscurecida, título/artista, barra de avance con tiempos y
++     *   controles centrados (anterior / play-pausa grande / siguiente).
++     * - Cronómetro (cronómetro, llamada en curso): tiempo grande a la izquierda y acciones en
++     *   cápsulas a la derecha.
++     * - Resto: título, texto y acciones en cápsulas.
++     * Se cierra con swipe hacia arriba o tocando fuera; no lleva botón "Cerrar".
++     */
++    @Composable
++    private fun ExpandCard(sbn: StatusBarNotification, onClose: () -> Unit) {
++        val n = sbn.notification
++        val rv = remember(n) {
++            try {
++                n.extras?.getParcelable(EXTRA_EXPANDED_REMOTE_VIEW, RemoteViews::class.java)
++            } catch (_: Throwable) {
++                null
++            }
++        }
++        val shape = RoundedCornerShape(knob("card_radius", 28).dp)
++
++        if (rv != null) {
++            Surface(
++                shape = shape,
++                color = Color.Black,
++                modifier = Modifier.fillMaxWidth().swipeUpToClose(onClose),
++            ) {
++                AndroidView(
++                    factory = { ctx -> FrameLayout(ctx) },
++                    update = { host ->
++                        host.removeAllViews()
++                        try {
++                            rv.apply(stockRes, host)
++                        } catch (_: Throwable) {
++                        }
++                    },
++                )
++            }
++            return
++        }
++
++        val media = rememberMediaCardState(n)
++        val chronometer = media == null &&
++            n.extras?.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER, false) == true
++        val actions = remember(n) { (callActions(n) + notificationActions(n)).take(3) }
++        val pad = knob("card_pad", 16).dp
++
++        Surface(
++            shape = shape,
++            color = Color.Black,
++            contentColor = Color.White,
++            modifier = Modifier.fillMaxWidth().swipeUpToClose(onClose),
++        ) {
++            Box {
++                media?.art?.let { art ->
++                    val image = remember(art) { art.asImageBitmap() }
++                    Image(
++                        bitmap = image,
++                        contentDescription = null,
++                        contentScale = ContentScale.Crop,
++                        modifier = Modifier.matchParentSize(),
++                    )
++                    Box(
++                        Modifier.matchParentSize().background(
++                            Brush.verticalGradient(
++                                listOf(Color(0x99000000), Color(0xE6000000)),
++                            )
++                        )
++                    )
++                }
++                Column(modifier = Modifier.padding(pad)) {
++                    CardHeader(sbn, subtitle = media?.let { "" } ?: subtitleOf(n))
++                    Spacer(Modifier.height(12.dp))
++                    when {
++                        media != null -> MediaCardBody(media)
++                        chronometer -> ChronometerCardBody(n, actions, onClose)
++                        else -> TextCardBody(n, actions, onClose)
++                    }
++                }
++            }
++        }
++    }
++
++    /** Cabecera: icono de la app en círculo + "App · subtítulo". */
++    @Composable
++    private fun CardHeader(sbn: StatusBarNotification, subtitle: String?) {
++        val appName = remember(sbn.packageName) { appLabel(sbn.packageName) }
++        val icon = remember(sbn.key) {
++            try {
++                sbn.notification.smallIcon?.loadDrawable(context)
++            } catch (_: Throwable) {
++                null
++            }
++        }
++        Row(verticalAlignment = Alignment.CenterVertically) {
++            Box(
++                modifier = Modifier.size(22.dp).background(Color(0x33FFFFFF), CircleShape),
++                contentAlignment = Alignment.Center,
++            ) {
++                if (icon != null) {
++                    IconView(
++                        Icon.Loaded(drawable = icon, contentDescription = null),
++                        modifier = Modifier.size(14.dp),
++                        tint = Color.White,
++                    )
++                }
++            }
++            Spacer(Modifier.width(8.dp))
++            Text(
++                text = if (subtitle.isNullOrEmpty()) appName else "$appName · $subtitle",
++                style = MaterialTheme.typography.labelMedium,
++                color = Color.White.copy(alpha = 0.7f),
++                maxLines = 1,
++                overflow = TextOverflow.Ellipsis,
++            )
++        }
++    }
++
++    /** Subtítulo de la cabecera: el subText de la notificación (p. ej. "Cronómetro"). */
++    private fun subtitleOf(n: Notification): String? =
++        n.extras?.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString()
++
++    private fun appLabel(pkg: String): String =
++        try {
++            val pm = context.packageManager
++            pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
++        } catch (_: Throwable) {
++            pkg
++        }
++
++    @Composable
++    private fun TextCardBody(n: Notification, actions: List<CardAction>, onClose: () -> Unit) {
++        Text(
++            text = n.extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString() ?: "Live content",
++            style = MaterialTheme.typography.titleLarge,
++            maxLines = 1,
++            overflow = TextOverflow.Ellipsis,
++        )
++        n.extras?.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.takeIf { it.isNotBlank() }?.let {
++            Text(
++                text = it,
++                style = MaterialTheme.typography.bodyMedium,
++                color = Color.White.copy(alpha = 0.7f),
++                maxLines = 2,
++                overflow = TextOverflow.Ellipsis,
++            )
++        }
++        if (actions.isNotEmpty()) {
++            Spacer(Modifier.height(14.dp))
++            Row(
++                modifier = Modifier.fillMaxWidth(),
++                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
++            ) {
++                actions.forEach { CardButton(it, onClose) }
++            }
++        }
++    }
++
++    @Composable
++    private fun ChronometerCardBody(n: Notification, actions: List<CardAction>, onClose: () -> Unit) {
++        var now by remember { mutableStateOf(System.currentTimeMillis()) }
++        LaunchedEffect(n) {
++            while (true) {
++                now = System.currentTimeMillis()
++                delay(1_000L - now % 1_000L)
++            }
++        }
++        val countDown = n.extras?.getBoolean(Notification.EXTRA_CHRONOMETER_COUNT_DOWN, false) == true
++        val millis = if (countDown) n.`when` - now else now - n.`when`
++        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
++            Column(modifier = Modifier.weight(1f)) {
++                Text(
++                    text = formatDuration(millis),
++                    style = MaterialTheme.typography.displaySmall
++                        .copy(fontFeatureSettings = "tnum"),
++                    maxLines = 1,
++                )
++                n.extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.let {
++                    Text(
++                        text = it,
++                        style = MaterialTheme.typography.bodyMedium,
++                        color = Color.White.copy(alpha = 0.7f),
++                        maxLines = 1,
++                        overflow = TextOverflow.Ellipsis,
++                    )
++                }
++            }
++            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
++                actions.forEach { CardButton(it, onClose) }
++            }
++        }
++    }
++
++    // ---- Tarjeta de música --------------------------------------------------------------
++
++    private class MediaCardState(
++        val controller: MediaController,
++        val title: String?,
++        val artist: String?,
++        val art: Bitmap?,
++        val durationMs: Long,
++        val playback: PlaybackState?,
++    )
++
++    /** Estado vivo de la MediaSession (metadatos + reproducción); null si no hay sesión. */
++    @Composable
++    private fun rememberMediaCardState(n: Notification): MediaCardState? {
++        val token = remember(n) { mediaToken(n) } ?: return null
++        val controller = remember(token) {
++            try {
++                MediaController(context, token)
++            } catch (t: Throwable) {
++                LcLog.fail("card_media", t)
++                null
++            }
++        } ?: return null
++        var metadata by remember(controller) { mutableStateOf(controller.metadata) }
++        var playback by remember(controller) { mutableStateOf(controller.playbackState) }
++        DisposableEffect(controller) {
++            val callback = object : MediaController.Callback() {
++                override fun onPlaybackStateChanged(state: PlaybackState?) {
++                    playback = state
++                }
++
++                override fun onMetadataChanged(meta: MediaMetadata?) {
++                    metadata = meta
++                }
++            }
++            controller.registerCallback(callback, Handler(Looper.getMainLooper()))
++            onDispose { controller.unregisterCallback(callback) }
++        }
++        val meta = metadata
++        return MediaCardState(
++            controller = controller,
++            title = meta?.getString(MediaMetadata.METADATA_KEY_TITLE)
++                ?: n.extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString(),
++            artist = meta?.getString(MediaMetadata.METADATA_KEY_ARTIST)
++                ?: n.extras?.getCharSequence(Notification.EXTRA_TEXT)?.toString(),
++            art = meta?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
++                ?: meta?.getBitmap(MediaMetadata.METADATA_KEY_ART)
++                ?: largeIconBitmap(n),
++            durationMs = meta?.getLong(MediaMetadata.METADATA_KEY_DURATION) ?: 0L,
++            playback = playback,
++        )
++    }
++
++    @Composable
++    private fun MediaCardBody(media: MediaCardState) {
++        val controls = media.controller.transportControls
++        val state = media.playback
++        val playing = state?.state?.let { it in PLAYING_STATES } == true
++
++        Text(
++            text = media.title ?: "",
++            style = MaterialTheme.typography.titleLarge,
++            maxLines = 1,
++            overflow = TextOverflow.Ellipsis,
++        )
++        media.artist?.let {
++            Text(
++                text = it,
++                style = MaterialTheme.typography.bodyMedium,
++                color = Color.White.copy(alpha = 0.7f),
++                maxLines = 1,
++                overflow = TextOverflow.Ellipsis,
++            )
++        }
++        Spacer(Modifier.height(14.dp))
++
++        // Barra de avance: la posición se estima entre actualizaciones del PlaybackState.
++        var tick by remember { mutableStateOf(0L) }
++        LaunchedEffect(playing) {
++            while (playing) {
++                delay(500)
++                tick++
++            }
++        }
++        val position = remember(state, tick) { estimatePosition(state) }
++        if (media.durationMs > 0) {
++            val fraction = (position.toFloat() / media.durationMs).coerceIn(0f, 1f)
++            fun seekToX(x: Float, width: Int) {
++                if (width <= 0) return
++                val f = (x / width).coerceIn(0f, 1f)
++                try {
++                    controls.seekTo((f * media.durationMs).toLong())
++                } catch (_: Throwable) {
++                }
++            }
++            Canvas(
++                Modifier
++                    .fillMaxWidth()
++                    .height(18.dp)
++                    .pointerInput(media.durationMs) {
++                        detectTapGestures { offset -> seekToX(offset.x, size.width) }
++                    }
++                    .pointerInput(media.durationMs) {
++                        detectHorizontalDragGestures(
++                            onDragStart = { offset -> seekToX(offset.x, size.width) },
++                            onHorizontalDrag = { change, _ ->
++                                change.consume()
++                                seekToX(change.position.x, size.width)
++                            },
++                        )
++                    },
++            ) {
++                val y = size.height / 2
++                val stroke = 3.dp.toPx()
++                drawLine(Color(0x4DFFFFFF), Offset(0f, y), Offset(size.width, y), stroke, StrokeCap.Round)
++                drawLine(Color.White, Offset(0f, y), Offset(size.width * fraction, y), stroke, StrokeCap.Round)
++                drawCircle(Color.White, radius = 5.dp.toPx(), center = Offset(size.width * fraction, y))
++            }
++            Row(Modifier.fillMaxWidth()) {
++                Text(formatDuration(position), style = MaterialTheme.typography.labelSmall,
++                    color = Color.White.copy(alpha = 0.7f))
++                Spacer(Modifier.weight(1f))
++                Text(formatDuration(media.durationMs), style = MaterialTheme.typography.labelSmall,
++                    color = Color.White.copy(alpha = 0.7f))
++            }
++            Spacer(Modifier.height(6.dp))
++        }
++
++        Row(
++            modifier = Modifier.fillMaxWidth(),
++            horizontalArrangement = Arrangement.spacedBy(28.dp, Alignment.CenterHorizontally),
++            verticalAlignment = Alignment.CenterVertically,
++        ) {
++            MediaIconButton(android.R.drawable.ic_media_previous, "Anterior", 40.dp, Color.Transparent, Color.White) {
++                controls.skipToPrevious()
++            }
++            if (playing) {
++                MediaIconButton(android.R.drawable.ic_media_pause, "Pausa", 56.dp, Color.White, Color.Black) {
++                    controls.pause()
++                }
++            } else {
++                MediaIconButton(android.R.drawable.ic_media_play, "Reproducir", 56.dp, Color.White, Color.Black) {
++                    controls.play()
++                }
++            }
++            MediaIconButton(android.R.drawable.ic_media_next, "Siguiente", 40.dp, Color.Transparent, Color.White) {
++                controls.skipToNext()
++            }
++        }
++    }
++
++    @Composable
++    private fun MediaIconButton(
++        iconRes: Int,
++        label: String,
++        size: androidx.compose.ui.unit.Dp,
++        background: Color,
++        tint: Color,
++        onClick: () -> Unit,
++    ) {
++        val drawable = remember(iconRes) { loadDrawable(iconRes) }
++        Box(
++            modifier = Modifier
++                .size(size)
++                .clip(CircleShape)
++                .background(background)
++                .clickable {
++                    try {
++                        onClick()
++                        LcLog.stage("card_media_action")
++                    } catch (t: Throwable) {
++                        LcLog.fail("card_media_action", t)
++                    }
++                },
++            contentAlignment = Alignment.Center,
++        ) {
++            if (drawable != null) {
++                IconView(
++                    Icon.Loaded(drawable = drawable, contentDescription = ContentDescription.Loaded(label)),
++                    modifier = Modifier.size(size * 0.5f),
++                    tint = tint,
++                )
++            }
++        }
++    }
++
++    private fun estimatePosition(state: PlaybackState?): Long {
++        state ?: return 0L
++        val base = state.position.coerceAtLeast(0L)
++        if (state.state != PlaybackState.STATE_PLAYING) return base
++        val elapsed = android.os.SystemClock.elapsedRealtime() - state.lastPositionUpdateTime
++        return base + (elapsed * state.playbackSpeed).toLong()
++    }
++
++    private fun formatDuration(millis: Long): String {
++        val seconds = millis.coerceAtLeast(0L) / 1_000L
++        val h = seconds / 3_600
++        val m = seconds % 3_600 / 60
++        val s = seconds % 60
++        return if (h > 0) String.format(java.util.Locale.ROOT, "%d:%02d:%02d", h, m, s)
++        else String.format(java.util.Locale.ROOT, "%d:%02d", m, s)
++    }
++
++    /** Acción de la tarjeta expandida: texto o icono; `closes` = cerrar la tarjeta al pulsar. */
++    private class CardAction(
++        val label: String,
++        val icon: Drawable? = null,
++        val primary: Boolean = false,
++        /** Color fijo ARGB (contestar verde, rechazar/colgar rojo); null = colores del tema. */
++        val color: Long? = null,
++        val closes: Boolean = true,
++        val run: () -> Unit,
++    )
++
++    @Composable
++    private fun CardButton(action: CardAction, onClose: () -> Unit) {
++        val fixed = action.color?.let { Color(it.toInt()) }
++        val colors = MaterialTheme.colorScheme
++        Surface(
++            shape = RoundedCornerShape(percent = 50),
++            color = fixed ?: if (action.primary) Color.White else Color(0x33FFFFFF),
++            contentColor = if (action.primary) Color.Black else Color.White,
++            onClick = {
++                try {
++                    action.run()
++                    LcLog.stage("card_action")
++                } catch (t: Throwable) {
++                    LcLog.fail("card_action", t)
++                }
++                if (action.closes) onClose()
++            },
++        ) {
++            val icon = action.icon
++            if (icon != null) {
++                IconView(
++                    Icon.Loaded(
++                        drawable = icon,
++                        contentDescription = ContentDescription.Loaded(action.label),
++                    ),
++                    modifier = Modifier.padding(6.dp).size(18.dp),
++                    tint = LocalContentColor.current,
++                )
++            } else {
++                Text(
++                    text = action.label,
++                    style = MaterialTheme.typography.labelMedium,
++                    maxLines = 1,
++                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
++                )
++            }
++        }
++    }
++
++    /**
++     * Lanza un PendingIntent de la notificación permitiendo el inicio de actividad en segundo
++     * plano (BAL): sin esto, desde Android 14 una acción que abre actividad (p. ej. Contestar,
++     * que abre el marcador) se descarta en silencio.
++     */
++    private fun sendPending(pi: PendingIntent) {
++        @Suppress("DEPRECATION")
++        val options = ActivityOptions.makeBasic()
++            .setPendingIntentBackgroundActivityStartMode(
++                ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED)
++            .toBundle()
++        try {
++            pi.send(context, 0, null, null, null, null, options)
++        } catch (e: PendingIntent.CanceledException) {
++            LcLog.fail("card_pending_canceled", e)
++        }
++    }
++
++    /**
++     * Acciones de `Notification.CallStyle`. CallStyle no las guarda en `Notification.actions`
++     * (las arma al inflar la vista): vienen como PendingIntent en los extras.
++     */
++    private fun callActions(n: Notification): List<CardAction> {
++        val extras = n.extras ?: return emptyList()
++        fun intent(key: String): PendingIntent? =
++            try {
++                extras.getParcelable(key, PendingIntent::class.java)
++            } catch (_: Throwable) {
++                null
++            }
++
++        val answer = intent(Notification.EXTRA_ANSWER_INTENT)
++        val decline = intent(Notification.EXTRA_DECLINE_INTENT)
++        val hangUp = intent(Notification.EXTRA_HANG_UP_INTENT)
++        // Mismo orden que CallStyle: rechazar/colgar primero, contestar al final.
++        return buildList<CardAction> {
++            if (decline != null) {
++                add(CardAction(
++                    label = frameworkString("call_notification_decline_action", "Rechazar"),
++                    color = CALL_RED,
++                ) { sendPending(decline) })
++            }
++            if (hangUp != null) {
++                add(CardAction(
++                    label = frameworkString("call_notification_hang_up_action", "Colgar"),
++                    color = CALL_RED,
++                ) { sendPending(hangUp) })
++            }
++            if (answer != null) {
++                add(CardAction(
++                    label = frameworkString("call_notification_answer_action", "Contestar"),
++                    color = CALL_GREEN,
++                ) { sendPending(answer) })
++            }
++        }
++    }
++
++    /**
++     * `Notification.actions` que se pueden lanzar con un toque: se descartan las de respuesta
++     * en línea (RemoteInput, necesitan texto) y las contextuales (sugerencias del sistema).
++     */
++    private fun notificationActions(n: Notification): List<CardAction> =
++        n.actions.orEmpty()
++            .filter { it.title != null && it.actionIntent != null }
++            .filter { it.remoteInputs.isNullOrEmpty() && !it.isContextual }
++            .mapIndexed { index, action ->
++                CardAction(label = action.title.toString(), primary = index == 0) {
++                    sendPending(action.actionIntent)
++                }
++            }
++
++    /**
++     * Controles de música por la MediaSession de la notificación (`EXTRA_MEDIA_SESSION`):
++     * no depende de cómo ordene cada app sus acciones y sabe si está sonando o en pausa.
++     * Devuelve null (y se usan `Notification.actions`) si no hay sesión o no anuncia controles.
++     * La tarjeta no se cierra al pulsar: el icono de play/pausa se actualiza en vivo.
++     */
++    @Composable
++    private fun rememberMediaActions(n: Notification): List<CardAction>? {
++        val token = remember(n) {
++            try {
++                n.extras?.getParcelable(Notification.EXTRA_MEDIA_SESSION, MediaSession.Token::class.java)
++            } catch (_: Throwable) {
++                null
++            }
++        }
++        val controller = remember(token) {
++            token?.let {
++                try {
++                    MediaController(context, it)
++                } catch (t: Throwable) {
++                    LcLog.fail("card_media", t)
++                    null
++                }
++            }
++        }
++        var playback by remember(controller) { mutableStateOf(controller?.playbackState) }
++        DisposableEffect(controller) {
++            val callback = object : MediaController.Callback() {
++                override fun onPlaybackStateChanged(state: PlaybackState?) {
++                    playback = state
++                }
++
++                override fun onSessionDestroyed() {
++                    playback = null
++                }
++            }
++            controller?.registerCallback(callback, Handler(Looper.getMainLooper()))
++            onDispose { controller?.unregisterCallback(callback) }
++        }
++
++        val controls = controller?.transportControls ?: return null
++        val state = playback ?: return null
++        fun supports(mask: Long) = (state.actions and mask) != 0L
++        val playing = state.state == PlaybackState.STATE_PLAYING ||
++            state.state == PlaybackState.STATE_BUFFERING ||
++            state.state == PlaybackState.STATE_CONNECTING
++
++        val actions = buildList<CardAction> {
++            if (supports(PlaybackState.ACTION_SKIP_TO_PREVIOUS)) {
++                add(mediaAction("controls_media_button_prev", "Anterior",
++                    android.R.drawable.ic_media_previous) { controls.skipToPrevious() })
++            }
++            if (playing && supports(PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE)) {
++                add(mediaAction("controls_media_button_pause", "Pausa",
++                    android.R.drawable.ic_media_pause, primary = true) { controls.pause() })
++            } else if (!playing && supports(PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PLAY_PAUSE)) {
++                add(mediaAction("controls_media_button_play", "Reproducir",
++                    android.R.drawable.ic_media_play, primary = true) { controls.play() })
++            }
++            if (supports(PlaybackState.ACTION_SKIP_TO_NEXT)) {
++                add(mediaAction("controls_media_button_next", "Siguiente",
++                    android.R.drawable.ic_media_next) { controls.skipToNext() })
++            }
++        }
++        return actions.ifEmpty { null }
++    }
++
++    private fun mediaAction(
++        labelRes: String,
++        fallback: String,
++        iconRes: Int,
++        primary: Boolean = false,
++        run: () -> Unit,
++    ) = CardAction(
++        label = systemUiString(labelRes, fallback),
++        icon = loadDrawable(iconRes),
++        primary = primary,
++        closes = false,
++        run = run,
++    )
++
++    // ---- Elegibilidad y contenido del chip ----------------------------------------------
++
++    /**
++     * Elegibilidad: la marca de Moto (replicada del framework), notificación promovida o
++     * música con MediaSession (el "Media player" de los ajustes de Live updates del stock).
++     */
++    private fun eligible(entry: NotificationEntry): Boolean {
++        val n = entry.sbn.notification
++        val extras = n.extras ?: return false
++        val moto = extras.getBoolean(EXTRA_LIVE_CONTENT, false) &&
++            (extras.getInt(EXTRA_FLAGS, 0) and FLAG_DISABLED) == 0
++        if (moto && isDisabled(entry)) return false
++        if (moto || n.isPromotedOngoing) return true
++        return n.isMediaNotification && mediaToken(n) != null && !isCategoryDisabled("media")
++    }
++
++    private fun chipOf(entry: NotificationEntry): ChipState {
++        val sbn = entry.sbn
++        val extras = sbn.notification.extras
++        // Protocolo del stock (extraído de moto-res.apk y del dex): la categoría viene en
++        // un extra; si la app no lo pone, se deriva del tipo de notificación de Lineage.
++        val category = extras?.getString(EXTRA_CATEGORY) ?: deriveCategory(sbn.notification)
++        val peekTitle = extras?.getCharSequence(EXTRA_PEEK_TITLE)?.toString()
++        return ChipState(
++            label = peekTitle ?: labelOf(sbn),
++            icon = stockIcon(category) ?: iconOf(sbn),
++            entry = entry,
++            category = category,
++            accent = stockAccent(category),
++            usePeek = extras?.getBoolean(EXTRA_USE_PEEK, false) ?: false,
++            peekTitle = peekTitle,
++            peekText = extras?.getCharSequence(EXTRA_PEEK_CONTENT)?.toString(),
++        )
++    }
++
++    /** El stock deshabilita por notificación (flag bit 0) o por categoría (ajuste). */
++    private fun isDisabled(entry: NotificationEntry): Boolean {
++        val extras = entry.sbn.notification.extras ?: return false
++        if ((extras.getInt(EXTRA_FLAGS, 0) and FLAG_DISABLED) != 0) return true
++        val category = extras.getString(EXTRA_CATEGORY) ?: return false
++        return isCategoryDisabled(category)
++    }
++
++    /** Categoría apagada en `live_content_type_disabled` (lista separada por comas). */
++    private fun isCategoryDisabled(category: String): Boolean =
++        try {
++            readDisabledCategories()?.split(",")?.any { it.trim() == category } ?: false
++        } catch (_: Throwable) {
++            false
++        }
++
++    /** El ajuste vive en MotorolaSettings.Secure (proveedor de Moto); si no existe, Settings.Secure. */
++    private fun readDisabledCategories(): String? =
++        try {
++            Class.forName("com.motorola.android.provider.MotorolaSettings\$Secure")
++                .getMethod("getString", ContentResolver::class.java, String::class.java)
++                .invoke(null, context.contentResolver, SETTING_TYPE_DISABLED) as? String
++        } catch (_: Throwable) {
++            Settings.Secure.getString(context.contentResolver, SETTING_TYPE_DISABLED)
++        }
++
++    /** Categoría equivalente según el tipo de notificación de Lineage. */
++    private fun deriveCategory(n: Notification): String =
++        when {
++            n.isMediaNotification -> "media"
++            n.category == Notification.CATEGORY_CALL -> "call"
++            n.category == Notification.CATEGORY_NAVIGATION -> "navigation"
++            else -> ""
++        }
++
++    /** Iconos por tipo del stock (arrays moto_live_content_type_icon). */
++    private fun stockIcon(category: String): Icon? {
++        val name = when (category) {
++            "media" -> "zz_moto_ic_chip_media_icon"
++            "flashlight" -> "zz_moto_flashlight_live_content"
++            "screenRecording" -> "ic_screenrecord"
++            "call" -> "ic_call"
++            else -> return null
++        }
++        return try {
++            val r = stockRes.resources
++            val id = r.getIdentifier(name, "drawable", "com.android.systemui")
++            if (id == 0) null
++            else r.getDrawable(id, null)?.let { Icon.Loaded(drawable = it, contentDescription = null) }
++        } catch (_: Throwable) {
++            null
++        }
++    }
++
++    /** Colores por tipo del stock: call azul, cast verde, screenrecord rojo. */
++    private fun stockAccent(category: String): Long? =
++        when (category) {
++            "call" -> 0xFF0E77DA
++            "cast", "share" -> 0xFF268900
++            "screenRecording", "flashlight" -> 0xFFD83D48
++            else -> null
++        }
++
++    private fun labelOf(sbn: StatusBarNotification): String {
++        val extras = sbn.notification.extras
++        val title = extras?.getCharSequence(Notification.EXTRA_TITLE)
++        val short = extras?.getCharSequence(EXTRA_SHORT_CRITICAL_TEXT)
++        return (title ?: short ?: sbn.packageName)?.toString() ?: "Live content"
++    }
++
++    private fun iconOf(sbn: StatusBarNotification): Icon? =
++        try {
++            sbn.notification.smallIcon?.loadDrawable(context)
++                ?.let { Icon.Loaded(drawable = it, contentDescription = null) }
++        } catch (_: Throwable) {
++            null
++        }
++
++    // ---- Ventanas y medidas -------------------------------------------------------------
++
++    /** Ventana overlay sin foco, centrada arriba, a la altura `y`. */
++    private fun overlayParams(title: String, y: Int, extraFlags: Int = 0) =
++        WindowManager.LayoutParams(
++            WindowManager.LayoutParams.WRAP_CONTENT,
++            WindowManager.LayoutParams.WRAP_CONTENT,
++            WindowManager.LayoutParams.TYPE_STATUS_BAR_ADDITIONAL,
++            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
++                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
++                // y desde el borde superior real de la pantalla (así la tarjeta queda
++                // pegada a la cámara y no debajo de la barra).
++                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
++                extraFlags,
++            PixelFormat.TRANSLUCENT,
++        ).apply {
++            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
++            this.y = y
++            this.title = title
++        }
++
++    private fun removeWindow(view: View) {
++        try {
++            windowManager.removeView(view)
++        } catch (_: Throwable) {
++        }
++    }
++
++    /** Borde inferior del cutout (la cámara); si no hay, la altura de la barra de estado. */
++    private fun cutoutBottomPx(): Int =
++        try {
++            windowManager.currentWindowMetrics.windowInsets
++                .getInsets(WindowInsets.Type.displayCutout()).top
++                .takeIf { it > 0 } ?: statusBarHeightPx()
++        } catch (_: Throwable) {
++            statusBarHeightPx()
++        }
++
++    private fun statusBarHeightPx(): Int {
++        val id = context.resources.getIdentifier("status_bar_height", "dimen", "android")
++        return if (id != 0) context.resources.getDimensionPixelSize(id) else 130
++    }
++
++    private fun dpToPx(dp: Float): Int = (dp * density).toInt()
++
++    private fun loadDrawable(id: Int): Drawable? =
++        try {
++            context.getDrawable(id)
++        } catch (_: Throwable) {
++            null
++        }
++
++    /** Cadena del framework por nombre, con texto de respaldo. */
++    private fun frameworkString(name: String, fallback: String): String =
++        stringByName(Resources.getSystem(), "android", name, fallback)
++
++    /** Cadena de SystemUI por nombre, con texto de respaldo. */
++    private fun systemUiString(name: String, fallback: String): String =
++        stringByName(context.resources, context.packageName, name, fallback)
++
++    private fun stringByName(r: Resources, pkg: String, name: String, fallback: String): String =
++        try {
++            val id = r.getIdentifier(name, "string", pkg)
++            if (id != 0) r.getString(id) else fallback
++        } catch (_: Throwable) {
++            fallback
++        }
++
++    private data class ChipState(
++        val label: String,
++        val icon: Icon?,
++        val entry: NotificationEntry,
++        val category: String = "",
++        val accent: Long? = null,
++        val usePeek: Boolean = false,
++        val peekTitle: String? = null,
++        val peekText: String? = null,
++    )
++
++    /** Root que monta los owners que Compose necesita en una ventana de WindowManager. */
++    private class Root(context: Context) :
++        FrameLayout(context), LifecycleOwner, SavedStateRegistryOwner {
++        val compose = ComposeView(context)
++        private val registry = LifecycleRegistry(this)
++        private val savedState = SavedStateRegistryController.create(this).apply {
++            performAttach()
++            performRestore(null)
++        }
++
++        /** Toque fuera de la ventana (FLAG_WATCH_OUTSIDE_TOUCH): la tarjeta se cierra. */
++        var onOutsideTouch: (() -> Unit)? = null
++
++        init {
++            addView(compose)
++        }
++
++        override fun dispatchTouchEvent(event: android.view.MotionEvent): Boolean {
++            if (event.actionMasked == android.view.MotionEvent.ACTION_OUTSIDE) {
++                onOutsideTouch?.invoke()
++                return true
++            }
++            return super.dispatchTouchEvent(event)
++        }
++
++        override val lifecycle: Lifecycle get() = registry
++        override val savedStateRegistry: SavedStateRegistry get() = savedState.savedStateRegistry
++
++        override fun onAttachedToWindow() {
++            setViewTreeLifecycleOwner(this)
++            setViewTreeSavedStateRegistryOwner(this)
++            registry.currentState = Lifecycle.State.RESUMED
++            super.onAttachedToWindow()
++            LcLog.stage("headline_view_attached")
++        }
++
++        override fun onDetachedFromWindow() {
++            super.onDetachedFromWindow()
++            registry.currentState = Lifecycle.State.DESTROYED
++        }
++    }
++
++    private companion object {
++        const val PEEK_MS = 4_500L
++        /** Margen lateral de la tarjeta respecto a la pantalla. */
++        const val CARD_SIDE_MARGIN_DP = 12f
++
++        /** Colores de CallStyle (call_notification_answer_color / decline_color del framework). */
++        const val CALL_GREEN = 0xFF1D873BL
++        const val CALL_RED = 0xFFD93025L
++
++        // Protocolo de extras de LiveContent del stock (ver LIVECONTENT_STOCK.md).
++        const val EXTRA_LIVE_CONTENT = "motorola.notification.liveContentNotification"
++        const val EXTRA_FLAGS = "motorola.notification.flags"
++        const val EXTRA_CATEGORY = "motorola.notification.category"
++        const val EXTRA_USE_PEEK = "motorola.livecontent.usePeek"
++        const val EXTRA_PEEK_TITLE = "motorola.livecontent.peekTitle"
++        const val EXTRA_PEEK_CONTENT = "motorola.livecontent.peekContent"
++        const val EXTRA_EXPANDED_REMOTE_VIEW = "motorola.livecontent.expandedRemoteView"
++        const val FLAG_DISABLED = 1
++        const val SETTING_TYPE_DISABLED = "live_content_type_disabled"
++        /** `Notification.EXTRA_SHORT_CRITICAL_TEXT` (texto corto pensado para el chip). */
++        const val EXTRA_SHORT_CRITICAL_TEXT = "android.shortCriticalText"
++
++        val PLAYING_STATES = setOf(
++            PlaybackState.STATE_PLAYING,
++            PlaybackState.STATE_BUFFERING,
++            PlaybackState.STATE_CONNECTING,
++        )
++    }
++}
++
++/** Condición de "esta notificación es un live update" (chip/peek/supresor de HUN). */
++internal object MotoLiveContentEligibility {
++    private const val EXTRA_LIVE = "motorola.notification.liveContentNotification"
++    private const val EXTRA_FLAGS = "motorola.notification.flags"
++    private const val FLAG_DISABLED = 1
++
++    @JvmStatic
++    fun isLiveContent(entry: NotificationEntry): Boolean {
++        val n = entry.sbn.notification
++        val extras = n.extras ?: return false
++        val moto = extras.getBoolean(EXTRA_LIVE, false) &&
++            (extras.getInt(EXTRA_FLAGS, 0) and FLAG_DISABLED) == 0
++        if (moto) return true
++        return n.isPromotedOngoing
++    }
++}
++
++/** El stock no muestra heads-up para live content: usa el peek. */
++private fun dismissHeadsUpKey(headsUpManagerLazy: Any?, key: String) {
++    try {
++        val lazy = headsUpManagerLazy ?: return
++        val manager = lazy.javaClass.getMethod("get").invoke(lazy) ?: return
++        // Lineage: removeNotification(key, releaseImmediately, reason)
++        try {
++            manager.javaClass.getMethod(
++                "removeNotification",
++                String::class.java,
++                Boolean::class.javaPrimitiveType,
++                String::class.java,
++            ).invoke(manager, key, true, "motolc")
++        } catch (_: NoSuchMethodException) {
++            manager.javaClass.getMethod(
++                "removeNotification",
++                String::class.java,
++                Boolean::class.javaPrimitiveType,
++            ).invoke(manager, key, true)
++        }
++    } catch (_: Throwable) {
++    }
++}
+diff --git a/packages/SystemUI/src/com/android/systemui/statusbar/chips/moto/MotoLiveContentGraft.kt b/packages/SystemUI/src/com/android/systemui/statusbar/chips/moto/MotoLiveContentGraft.kt
+new file mode 100644
+index 000000000000..e0d8cc12f4ae
+--- /dev/null
++++ b/packages/SystemUI/src/com/android/systemui/statusbar/chips/moto/MotoLiveContentGraft.kt
+@@ -0,0 +1,350 @@
++package com.android.systemui.statusbar.chips.moto
++
++import android.content.Context
++import android.util.Log
++import java.lang.reflect.Constructor
++import javax.inject.Provider
++import kotlinx.coroutines.flow.MutableStateFlow
++import kotlinx.coroutines.flow.SharingStarted
++import kotlinx.coroutines.flow.asStateFlow
++import kotlinx.coroutines.flow.stateIn
++
++/**
++ * Injerto mínimo de LiveContent: construye solo las clases de
++ * com.motorola.systemui.notification.livecontent con las instancias REALES del grafo de Lineage.
++ * Nada del Dagger stock, ni Dependency, ni CliFeature.
++ *
++ * Loader: parent-first (Lineage) para todo, salvo com.motorola.* y las clases R, que salen del dex
++ * stock. Las clases que solo existen en Moto (MediaChipViewModel, LiveContentMediaController...)
++ * caen al dex stock porque el padre no las tiene.
++ */
++private val CHILD_FIRST_PREFIXES = listOf(
++    "com.motorola.",
++    // Sólo las clases anidadas (Builder): con el prefijo sin "$" también se cargaba
++    // NotificationClickerLogger del lado hijo y el tipo no casaba con el logger de Lineage.
++    "com.android.systemui.statusbar.notification.NotificationClicker$",
++    // Copia completa del Compose de Moto (vive en el dex de Moto): coherente dentro del
++    // loader hijo. La raíz es un ComposeView del hijo; sólo cruzan View/Context.
++    "com.android.compose.",
++    "androidx.compose.",
++    "com.android.app.animation.",
++    "com.android.app.tracing.coroutines.CoroutineTracingKt",
++    "kotlinx.coroutines.BuildersKt",
++    "kotlinx.coroutines.CoroutineScopeKt",
++    "kotlinx.coroutines.JobKt",
++    "kotlinx.coroutines.TimeoutKt",
++    "kotlinx.coroutines.CoroutineExceptionHandler",
++    "kotlinx.coroutines.channels.BufferedChannel\$BufferedChannelIterator",
++    "kotlinx.coroutines.flow.FlowKt",
++    "kotlin.collections.ArraysKt",
++    "kotlin.collections.AbstractMutableMap",
++    "kotlin.sequences.SequencesKt___SequencesKt",
++    "kotlin.comparisons.ComparisonsKt___ComparisonsJvmKt",
++)
++
++internal class MotoGraftLoader(dexPath: String, parent: ClassLoader) :
++    dalvik.system.BaseDexClassLoader(dexPath, null, null, parent) {
++
++    override fun loadClass(name: String, resolve: Boolean): Class<*> =
++        synchronized(this) {
++            findLoadedClass(name)
++                ?: if (childFirst(name)) {
++                    // Child-first con vuelta al padre: hay clases sintéticas de R8
++                    // ($$ExternalSyntheticOutline) que sólo existen en uno de los dos lados.
++                    try {
++                        findClass(name)
++                    } catch (_: ClassNotFoundException) {
++                        parent.loadClass(name)
++                    }
++                } else try {
++                    parent.loadClass(name)
++                } catch (_: ClassNotFoundException) {
++                    findClass(name)
++                }
++        }
++
++    // Lista child-first VALIDADA en aparato: cargar la copia de Moto sólo para clases
++    // que no cruzan la frontera con Lineage (utilidades, fachadas *Kt y el clicker de
++    // Moto). Las clases de instancia compartidas (KeyguardInteractor, EntryAdapter, …)
++    // NO se incluyen: deben resolver parent-first o parchearse en el dex de Moto.
++    private fun childFirst(n: String) =
++        CHILD_FIRST_PREFIXES.any { n.startsWith(it) } ||
++            R_CLASS.matches(n) ||
++            // Clases sintéticas de R8: si las dos apps tienen una con el mismo nombre y
++            // métodos distintos, debe usarse la copia del lado hijo o salta NoSuchMethod.
++            n.contains(OUTLINE_MARK)
++
++    private companion object {
++        val OUTLINE_MARK = "ExternalSyntheticOutline"
++        const val SHIM_DIR = "/system_ext/etc/moto-livecontent/"
++        val EXPECTED_SHA256 = mapOf(
++            "moto-livecontent-base.dex" to "dd8a4a018704c281ac88c1028ca628eae8ae26cf31d0057449f9da29104ca8c6",
++            "moto-livecontent.dex" to "4cd4d259a01fe10fdb82b369fd8a5ecbda1da28547e0f6427f1d1ecf7e903a80",
++            "moto-livecontent2.dex" to "68b816afc9bff20c2259bbf2f95aea30061744e60751567be4244c420ec37ab3",
++            "moto-livecontent-stub.dex" to "32affc897e06688def06d5aba5340e39a590d54276b16a15b1314075c8b1f056",
++        )
++
++        val R_CLASS = Regex(".*\\.R(\\$[A-Za-z]+)?")
++    }
++}
++
++internal class MotoLiveContentGraft(private val d: MotoLiveContentStartable) {
++
++    private lateinit var loader: ClassLoader
++
++    fun start(context: Context) {
++        LcLog.init(context)
++        LcLog.stage("graft_start")
++        val dexFiles = listOf(
++            SHIM_DIR + "moto-livecontent-base.dex",
++            SHIM_DIR + "moto-livecontent.dex",
++            SHIM_DIR + "moto-livecontent2.dex",
++            SHIM_DIR + "moto-livecontent-stub.dex",
++        )
++        // Los dex derivan de código de Moto y se inyectan como prebuilts: si el hash no
++        // coincide, se desactiva el injerto en vez de arriesgar un crash loop de SystemUI.
++        if (!verifyDex(context, dexFiles)) return
++        val dexPath = dexFiles.joinToString(":")
++        loader = MotoGraftLoader(dexPath, context.classLoader)
++        val res = stockContext(context, loader)
++
++        // Comprobación: los tipos AOSP deben ser los de Lineage (si no, ClassCastException más adelante).
++        val kgi = loader.loadClass("com.android.systemui.keyguard.domain.interactor.KeyguardInteractor")
++        check(kgi.isInstance(d.keyguardInteractor.get())) {
++            "KeyguardInteractor resuelto desde ${kgi.classLoader}, no desde SystemUI.apk"
++        }
++
++        LcLog.stage("graft_settings")
++        val settings = new(LC + "LiveContentSettings",
++            d.mainHandler, context.contentResolver, d.selectedUserInteractor.get())
++
++        LcLog.stage("graft_metrics")
++        val metrics = new("com.motorola.systemui.metrics.MetricsManagerImpl",
++            context, d.bgExecutor, d.dumpManager, d.broadcastDispatcher)
++
++        LcLog.stage("graft_repository")
++        val repo = new(LC + "repository.LiveContentRepository",
++            d.notifPipeline.get(), d.headsUpManager.get(), d.avalancheController.get(),
++            d.mainContext, d.appScope, d.bgScope,
++            Provider<Any> { error("LiveContentMediaController no conectado todavía (expand de media)") },
++            metrics, d.dumpManager)
++
++        LcLog.stage("graft_interactor")
++        val interactor = new(LC + "domain.interactor.LiveContentInteractor",
++            d.appScope, repo, d.activeNotificationsInteractor.get(), d.promotedNotificationsInteractor.get(),
++            d.powerInteractor.get(), d.notificationVisibilityProvider.get(), d.notifCollection.get(),
++            d.falsingManager.get(), d.remoteInputCallback.get(), metrics, d.keyguardInteractor.get(),
++            d.configurationInteractor.get())
++
++        LcLog.stage("graft_viewmodels")
++        val rootVm = new(LC + "ui.viewmodel.LiveContentRootViewModel",
++            interactor, d.keyguardInteractor.get(), d.powerInteractor.get(), d.shadeInteractor.get())
++        val expandVm = new(LC + "ui.viewmodel.LiveContentExpandViewModel",
++            res, interactor, rootVm, d.mediaCarouselController.get())
++        val eduVm = new(LC + "ui.viewmodel.LiveContentEduViewModel",
++            d.bgScope, d.bgContext, d.userTracker.get(), d.keyguardInteractor.get(),
++            d.powerInteractor.get(), d.shadeInteractor.get())
++
++        LcLog.stage("graft_binder")
++        val binder = new(LC + "ui.binder.LiveContentShadeWindowViewBinder",
++            rootVm, expandVm, d.mainContext, d.mainDelayableExecutor,
++            motoClickerBuilder(), d.notificationActivityStarter)
++
++        LcLog.stage("graft_section_updater")
++        val motoKg = motoKeyguardInteractor()
++        val sectionUpdater = new(LC + "LiveNotificationSectionUpdater",
++            res, d.appScope, d.notificationSectionsManager.get(), motoKg,
++            d.configurationInteractor.get(), d.seenNotificationsInteractor.get())
++
++        val eduStarter = new(LC + "LiveContentEduStarter", res, d.appScope, d.mainContext, eduVm)
++
++        LcLog.stage("graft_starter")
++        val starter = new(LC + "LiveContentStarter",
++            res, Provider<Any> { binder }, Provider<Any> { sectionUpdater },
++            Provider<Any> { eduStarter }, d.appScope,
++            d.screenRecordChipViewModel.get(), d.shareToAppChipViewModel.get(),
++            d.castToOtherDeviceChipViewModel.get(), d.callChipViewModel.get(),
++            mediaChipViewModel(), metrics)
++
++        LcLog.stage("graft_starter_start")
++        starter.javaClass.getMethod("start").invoke(starter)
++
++        // PARCHE Moto: el chip es el "headline" y se hostea en un ComposeView de la copia
++        // hija de Compose, en su propia ventana sobre la barra de estado.
++        LcLog.stage("graft_headline")
++        val headlineMode = android.provider.Settings.Global.getInt(
++            context.contentResolver, "motolc_headline", 1)
++        try {
++            when (headlineMode) {
++                0 -> LcLog.stage("headline_off")
++                // 3 = headline original de Moto (Compose de Moto; hoy choca con la frontera)
++                3 -> MotoHeadlineHost(loader, res, rootVm, eduVm, metrics, interactor, d).start()
++                // 1/2 = headline reimplementado con Compose de Lineage (por defecto)
++                else -> MotoHeadlineLineage(d.context, interactor, d.notifPipeline.get(), d.appScope, repo, d.shadeInteractor.get(), res, d.headsUpManager, { d.keyguardInteractor.get().isKeyguardShowing.value }).start()
++            }
++        } catch (t: Throwable) {
++            LcLog.fail("headline", t)
++        }
++
++        LcLog.stage("graft_ok")
++        Log.i(TAG, "LiveContent injertado y arrancado")
++    }
++
++    /** Solo se leen 3 campos (isCustomNotification, lockscreenContentShowing, statusBarState). */
++    private fun motoKeyguardInteractor(): Any {
++        val cls = loader.loadClass("com.motorola.systemui.keyguard.domain.interactor.MotoKeyguardInteractor")
++        val o = allocate(cls)
++        set(cls, o, "isCustomNotification", MutableStateFlow(false).asStateFlow())
++        set(cls, o, "lockscreenContentShowing", MutableStateFlow(false).asStateFlow())
++        set(cls, o, "statusBarState",
++            d.keyguardInteractor.get().statusBarState.stateIn(
++                d.appScope, SharingStarted.Eagerly, d.keyguardInteractor.get().statusBarState.value))
++        return o
++    }
++
++    /**
++     * MediaChipViewModel no existe en Lineage y su grafo es pesado (MotoMediaInteractor).
++     * LiveContentStarter solo lee el campo `chip` y comprueba `is OngoingActivityChipModel.Active`;
++     * con null nunca es Active, así que no envía contenido especial de media.
++     */
++    private fun mediaChipViewModel(): Any {
++        val cls = loader.loadClass("com.android.systemui.statusbar.chips.media.ui.viewmodel.MediaChipViewModel")
++        val o = allocate(cls)
++        set(cls, o, "chip", MutableStateFlow<Any?>(null).asStateFlow())
++        return o
++    }
++
++    // ---- reflexión ----
++
++    /**
++     * El constructor de LiveContentShadeWindowViewBinder espera el Builder de SU copia
++     * de NotificationClicker (loader hijo, child-first). El Builder de Lineage es otra
++     * clase con el mismo nombre, así que hay que fabricar el de Moto con las mismas
++     * dependencias reales (logger y PowerInteractor de Lineage).
++     */
++    /**
++     * PARCHE Moto (a): el binder espera el Builder de SU copia de NotificationClicker
++     * (child-first). Se fabrica con las mismas dependencias reales de Lineage: el logger
++     * se lee del Builder inyectado y el PowerInteractor viene del grafo.
++     */
++    private fun motoClickerBuilder(): Any {
++        val lineage = d.notificationClickerBuilder.get()
++        val logger = runCatching {
++            lineage.javaClass.getDeclaredField("mLogger").apply { isAccessible = true }.get(lineage)
++        }.getOrNull()
++        return new("com.android.systemui.statusbar.notification.NotificationClicker\$Builder",
++            logger, d.powerInteractor.get())
++    }
++
++    /** Comprueba sha256 de los dex prebuilt; si algo no cuadra, apaga el injerto. */
++    private fun verifyDex(context: Context, files: List<String>): Boolean {
++        for (f in files) {
++            val expected = EXPECTED_SHA256[f.removePrefix(SHIM_DIR)]
++                ?: run { LcLog.stage("dex_sin_hash"); return false }
++            val actual = runCatching { sha256(java.io.File(f)) }.getOrNull()
++            if (actual != expected) {
++                LcLog.stage("dex_hash_mismatch")
++                runCatching {
++                    android.provider.Settings.Global.putInt(
++                        context.contentResolver, "motolc_disabled", 1)
++                }
++                Log.w(TAG, "sha256 inesperado en $f: $actual (esperado $expected); LiveContent desactivado")
++                return false
++            }
++        }
++        LcLog.stage("dex_hashes_ok")
++        return true
++    }
++
++    private fun sha256(f: java.io.File): String {
++        val md = java.security.MessageDigest.getInstance("SHA-256")
++        f.inputStream().use { ins ->
++            val buf = ByteArray(1 shl 16)
++            while (true) {
++                val n = ins.read(buf)
++                if (n < 0) break
++                md.update(buf, 0, n)
++            }
++        }
++        return md.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
++    }
++
++    private fun new(className: String, vararg args: Any?): Any {
++        val cls = loader.loadClass(className)
++        val ctor: Constructor<*> = cls.declaredConstructors
++            .filter { !it.isSynthetic && it.parameterCount == args.size }
++            .singleOrNull()
++            ?: error("$className: no hay constructor de ${args.size} parámetros; hay " +
++                cls.declaredConstructors.joinToString { it.parameterTypes.contentToString() })
++        ctor.isAccessible = true
++        ctor.parameterTypes.forEachIndexed { i, t ->
++            val a = args[i]
++            if (a != null && !t.isPrimitive && !t.isInstance(a)) {
++                error("$className arg $i: se esperaba ${t.name} (${t.classLoader}) " +
++                    "y llegó ${a.javaClass.name} (${a.javaClass.classLoader})")
++            }
++        }
++        return ctor.newInstance(*args)
++    }
++
++    private fun allocate(cls: Class<*>): Any {
++        val u = Class.forName("sun.misc.Unsafe")
++        val unsafe = u.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null)
++        return u.getMethod("allocateInstance", Class::class.java).invoke(unsafe, cls)!!
++    }
++
++    private fun set(cls: Class<*>, o: Any, field: String, value: Any?) {
++        cls.getDeclaredField(field).apply { isAccessible = true }.set(o, value)
++    }
++
++    /** Contexto con los recursos stock (moto-res.apk) solo para LiveContent. */
++    private fun stockContext(base: Context, loader: ClassLoader): Context {
++        val am = android.content.res.AssetManager::class.java.getDeclaredConstructor().newInstance()
++        android.content.res.AssetManager::class.java
++            .getMethod("addAssetPath", String::class.java)
++            .invoke(am, "/system_ext/framework/moto-res.apk")
++        val res = android.content.res.Resources(am, base.resources.displayMetrics, base.resources.configuration)
++        try {
++            android.content.res.Resources::class.java.getDeclaredField("mClassLoader")
++                .apply { isAccessible = true }.set(res, loader)
++        } catch (_: Throwable) {}
++        return StockContext(base, res, loader)
++    }
++
++    private class StockContext(
++        base: Context,
++        private val res: android.content.res.Resources,
++        private val loader: ClassLoader,
++    ) : android.content.ContextWrapper(base) {
++        override fun getResources() = res
++        override fun getAssets() = res.assets
++        override fun getClassLoader() = loader
++        override fun getApplicationContext(): Context = this
++        override fun getSystemService(name: String): Any? {
++            val svc = super.getSystemService(name)
++            return if (name == LAYOUT_INFLATER_SERVICE && svc is android.view.LayoutInflater)
++                svc.cloneInContext(this) else svc
++        }
++        override fun createWindowContext(type: Int, options: android.os.Bundle?): Context =
++            StockContext(super.createWindowContext(type, options), res, loader)
++        override fun createWindowContext(
++            display: android.view.Display, type: Int, options: android.os.Bundle?,
++        ): Context = StockContext(super.createWindowContext(display, type, options), res, loader)
++        override fun createConfigurationContext(c: android.content.res.Configuration): Context =
++            StockContext(super.createConfigurationContext(c), res, loader)
++    }
++
++    private companion object {
++        val OUTLINE_MARK = "ExternalSyntheticOutline"
++        const val SHIM_DIR = "/system_ext/etc/moto-livecontent/"
++        val EXPECTED_SHA256 = mapOf(
++            "moto-livecontent-base.dex" to "dd8a4a018704c281ac88c1028ca628eae8ae26cf31d0057449f9da29104ca8c6",
++            "moto-livecontent.dex" to "4cd4d259a01fe10fdb82b369fd8a5ecbda1da28547e0f6427f1d1ecf7e903a80",
++            "moto-livecontent2.dex" to "68b816afc9bff20c2259bbf2f95aea30061744e60751567be4244c420ec37ab3",
++            "moto-livecontent-stub.dex" to "32affc897e06688def06d5aba5340e39a590d54276b16a15b1314075c8b1f056",
++        )
++
++        const val TAG = "MotoLC"
++        const val LC = "com.motorola.systemui.notification.livecontent."
++    }
++}
+diff --git a/packages/SystemUI/src/com/android/systemui/statusbar/chips/moto/MotoLiveContentModule.java b/packages/SystemUI/src/com/android/systemui/statusbar/chips/moto/MotoLiveContentModule.java
+new file mode 100644
+index 000000000000..55620eb50ba1
+--- /dev/null
++++ b/packages/SystemUI/src/com/android/systemui/statusbar/chips/moto/MotoLiveContentModule.java
+@@ -0,0 +1,13 @@
++package com.android.systemui.statusbar.chips.moto;
++
++import com.android.systemui.CoreStartable;
++import dagger.Binds;
++import dagger.Module;
++import dagger.multibindings.IntoSet;
++
++@Module
++public interface MotoLiveContentModule {
++    @Binds
++    @IntoSet
++    CoreStartable bindMotoLiveContentStartable(MotoLiveContentStartable impl);
++}
+diff --git a/packages/SystemUI/src/com/android/systemui/statusbar/chips/moto/MotoLiveContentStartable.java b/packages/SystemUI/src/com/android/systemui/statusbar/chips/moto/MotoLiveContentStartable.java
+new file mode 100644
+index 000000000000..533e17cad1a4
+--- /dev/null
++++ b/packages/SystemUI/src/com/android/systemui/statusbar/chips/moto/MotoLiveContentStartable.java
+@@ -0,0 +1,283 @@
++package com.android.systemui.statusbar.chips.moto;
++
++import android.content.Context;
++import android.os.Handler;
++import android.provider.Settings;
++import android.util.Log;
++
++import com.android.systemui.CoreStartable;
++import com.android.systemui.broadcast.BroadcastDispatcher;
++import com.android.systemui.common.ui.domain.interactor.ConfigurationInteractor;
++import com.android.systemui.dagger.qualifiers.Application;
++import com.android.systemui.dagger.qualifiers.Background;
++import com.android.systemui.dagger.qualifiers.Main;
++import com.android.systemui.dump.DumpManager;
++import com.android.systemui.keyguard.domain.interactor.KeyguardInteractor;
++import com.android.systemui.media.controls.ui.controller.MediaCarouselController;
++import com.android.systemui.plugins.FalsingManager;
++import com.android.systemui.power.domain.interactor.PowerInteractor;
++import com.android.systemui.settings.UserTracker;
++import com.android.systemui.shade.domain.interactor.ShadeInteractor;
++import com.android.systemui.statusbar.chips.call.ui.viewmodel.CallChipViewModel;
++import com.android.systemui.statusbar.chips.casttootherdevice.ui.viewmodel.CastToOtherDeviceChipViewModel;
++import com.android.systemui.statusbar.chips.screenrecord.ui.viewmodel.ScreenRecordChipViewModel;
++import com.android.systemui.statusbar.chips.sharetoapp.ui.viewmodel.ShareToAppChipViewModel;
++import com.android.systemui.statusbar.notification.NotificationActivityStarter;
++import com.android.systemui.statusbar.notification.NotificationClicker;
++import com.android.systemui.statusbar.notification.collection.NotifCollection;
++import com.android.systemui.statusbar.notification.collection.NotificationEntry;
++import com.android.systemui.statusbar.notification.interruption.NotificationInterruptSuppressor;
++import com.android.systemui.statusbar.notification.interruption.VisualInterruptionDecisionProvider;
++import com.android.systemui.statusbar.notification.collection.NotifPipeline;
++import com.android.systemui.statusbar.notification.collection.render.NotificationVisibilityProvider;
++import com.android.systemui.statusbar.notification.domain.interactor.ActiveNotificationsInteractor;
++import com.android.systemui.statusbar.notification.domain.interactor.SeenNotificationsInteractor;
++import com.android.systemui.statusbar.notification.headsup.AvalancheController;
++import com.android.systemui.statusbar.notification.headsup.HeadsUpManager;
++import com.android.systemui.statusbar.notification.promoted.domain.interactor.PromotedNotificationsInteractor;
++import com.android.systemui.statusbar.notification.stack.NotificationSectionsManager;
++import com.android.systemui.statusbar.phone.StatusBarRemoteInputCallback;
++import com.android.systemui.user.domain.interactor.SelectedUserInteractor;
++import com.android.app.displaylib.PerDisplayRepository;
++import com.android.systemui.display.dagger.SystemUIDisplaySubcomponent;
++import com.android.systemui.screencapture.domain.interactor.ScreenCaptureUiInteractor;
++import com.android.systemui.statusbar.notification.icon.ui.viewbinder.StatusBarNotificationIconViewStore;
++import com.android.systemui.util.concurrency.DelayableExecutor;
++
++import dagger.Lazy;
++
++import java.util.concurrent.Executor;
++
++import javax.inject.Inject;
++
++import kotlin.coroutines.CoroutineContext;
++import kotlinx.coroutines.CoroutineScope;
++
++/**
++ * Arranca el injerto de LiveContent con instancias reales de Lineage.
++ * Todo lo pesado va en Lazy para no alterar el orden de arranque de SystemUI.
++ *
++ * Interruptor: settings put global motolc_disabled 1  (0 para reactivar).
++ * Se pone solo a 1 si una excepción no capturada con "motorola" en el stack tumba SystemUI.
++ */
++public class MotoLiveContentStartable implements CoreStartable {
++    private static final String TAG = "MotoLC";
++    private static boolean sStarted;
++
++    /** Arranques seguidos sin estabilizar antes de apagar el injerto. */
++    private static final int MAX_DEATH_ATTEMPTS = 3;
++
++    final Context context;
++    final Handler mainHandler;
++    final Executor bgExecutor;
++    final DelayableExecutor mainDelayableExecutor;
++    final CoroutineScope appScope;
++    final CoroutineScope bgScope;
++    final CoroutineContext mainContext;
++    final CoroutineContext bgContext;
++    final DumpManager dumpManager;
++    final BroadcastDispatcher broadcastDispatcher;
++
++    final Lazy<SelectedUserInteractor> selectedUserInteractor;
++    final Lazy<NotifPipeline> notifPipeline;
++    final Lazy<HeadsUpManager> headsUpManager;
++    final Lazy<AvalancheController> avalancheController;
++    final Lazy<ActiveNotificationsInteractor> activeNotificationsInteractor;
++    final Lazy<PromotedNotificationsInteractor> promotedNotificationsInteractor;
++    final Lazy<PowerInteractor> powerInteractor;
++    final Lazy<NotificationVisibilityProvider> notificationVisibilityProvider;
++    final Lazy<NotifCollection> notifCollection;
++    final Lazy<VisualInterruptionDecisionProvider> visualInterruptionDecisionProvider;
++    final Lazy<FalsingManager> falsingManager;
++    final Lazy<StatusBarRemoteInputCallback> remoteInputCallback;
++    final Lazy<KeyguardInteractor> keyguardInteractor;
++    final Lazy<ConfigurationInteractor> configurationInteractor;
++    final Lazy<ShadeInteractor> shadeInteractor;
++    final Lazy<MediaCarouselController> mediaCarouselController;
++    final Lazy<UserTracker> userTracker;
++    final Lazy<NotificationClicker.Builder> notificationClickerBuilder;
++    final Lazy<NotificationActivityStarter> notificationActivityStarter;
++    final Lazy<NotificationSectionsManager> notificationSectionsManager;
++    final Lazy<SeenNotificationsInteractor> seenNotificationsInteractor;
++    final Lazy<ScreenRecordChipViewModel> screenRecordChipViewModel;
++    final Lazy<ShareToAppChipViewModel> shareToAppChipViewModel;
++    final Lazy<CastToOtherDeviceChipViewModel> castToOtherDeviceChipViewModel;
++    final Lazy<CallChipViewModel> callChipViewModel;
++    /**
++     * Los interactors con scope por pantalla viven en SystemUIDisplaySubcomponent: se piden
++     * a la pantalla por defecto, igual que hace AmbientStatusBarViewController.
++     */
++    final Lazy<PerDisplayRepository<SystemUIDisplaySubcomponent>> perDisplaySubcomponents;
++    final Lazy<ScreenCaptureUiInteractor> screenCaptureUiInteractor;
++    final Lazy<StatusBarNotificationIconViewStore> statusBarIconViewStore;
++
++    @Inject
++    public MotoLiveContentStartable(
++            Context context,
++            @Main Handler mainHandler,
++            @Background Executor bgExecutor,
++            @Main DelayableExecutor mainDelayableExecutor,
++            @Application CoroutineScope appScope,
++            @Background CoroutineScope bgScope,
++            @Main CoroutineContext mainContext,
++            @Background CoroutineContext bgContext,
++            DumpManager dumpManager,
++            BroadcastDispatcher broadcastDispatcher,
++            Lazy<SelectedUserInteractor> selectedUserInteractor,
++            Lazy<NotifPipeline> notifPipeline,
++            Lazy<HeadsUpManager> headsUpManager,
++            Lazy<AvalancheController> avalancheController,
++            Lazy<ActiveNotificationsInteractor> activeNotificationsInteractor,
++            Lazy<PromotedNotificationsInteractor> promotedNotificationsInteractor,
++            Lazy<PowerInteractor> powerInteractor,
++            Lazy<NotificationVisibilityProvider> notificationVisibilityProvider,
++            Lazy<NotifCollection> notifCollection,
++            Lazy<VisualInterruptionDecisionProvider> visualInterruptionDecisionProvider,
++            Lazy<FalsingManager> falsingManager,
++            Lazy<StatusBarRemoteInputCallback> remoteInputCallback,
++            Lazy<KeyguardInteractor> keyguardInteractor,
++            Lazy<ConfigurationInteractor> configurationInteractor,
++            Lazy<ShadeInteractor> shadeInteractor,
++            Lazy<MediaCarouselController> mediaCarouselController,
++            Lazy<UserTracker> userTracker,
++            Lazy<NotificationClicker.Builder> notificationClickerBuilder,
++            Lazy<NotificationActivityStarter> notificationActivityStarter,
++            Lazy<NotificationSectionsManager> notificationSectionsManager,
++            Lazy<SeenNotificationsInteractor> seenNotificationsInteractor,
++            Lazy<ScreenRecordChipViewModel> screenRecordChipViewModel,
++            Lazy<ShareToAppChipViewModel> shareToAppChipViewModel,
++            Lazy<CastToOtherDeviceChipViewModel> castToOtherDeviceChipViewModel,
++            Lazy<CallChipViewModel> callChipViewModel,
++            Lazy<PerDisplayRepository<SystemUIDisplaySubcomponent>> perDisplaySubcomponents,
++            Lazy<ScreenCaptureUiInteractor> screenCaptureUiInteractor,
++            Lazy<StatusBarNotificationIconViewStore> statusBarIconViewStore) {
++        this.context = context;
++        this.mainHandler = mainHandler;
++        this.bgExecutor = bgExecutor;
++        this.mainDelayableExecutor = mainDelayableExecutor;
++        this.appScope = appScope;
++        this.bgScope = bgScope;
++        this.mainContext = mainContext;
++        this.bgContext = bgContext;
++        this.dumpManager = dumpManager;
++        this.broadcastDispatcher = broadcastDispatcher;
++        this.selectedUserInteractor = selectedUserInteractor;
++        this.notifPipeline = notifPipeline;
++        this.headsUpManager = headsUpManager;
++        this.avalancheController = avalancheController;
++        this.activeNotificationsInteractor = activeNotificationsInteractor;
++        this.promotedNotificationsInteractor = promotedNotificationsInteractor;
++        this.powerInteractor = powerInteractor;
++        this.notificationVisibilityProvider = notificationVisibilityProvider;
++        this.notifCollection = notifCollection;
++        this.visualInterruptionDecisionProvider = visualInterruptionDecisionProvider;
++        this.falsingManager = falsingManager;
++        this.remoteInputCallback = remoteInputCallback;
++        this.keyguardInteractor = keyguardInteractor;
++        this.configurationInteractor = configurationInteractor;
++        this.shadeInteractor = shadeInteractor;
++        this.mediaCarouselController = mediaCarouselController;
++        this.userTracker = userTracker;
++        this.notificationClickerBuilder = notificationClickerBuilder;
++        this.notificationActivityStarter = notificationActivityStarter;
++        this.notificationSectionsManager = notificationSectionsManager;
++        this.seenNotificationsInteractor = seenNotificationsInteractor;
++        this.screenRecordChipViewModel = screenRecordChipViewModel;
++        this.shareToAppChipViewModel = shareToAppChipViewModel;
++        this.castToOtherDeviceChipViewModel = castToOtherDeviceChipViewModel;
++        this.callChipViewModel = callChipViewModel;
++        this.perDisplaySubcomponents = perDisplaySubcomponents;
++        this.screenCaptureUiInteractor = screenCaptureUiInteractor;
++        this.statusBarIconViewStore = statusBarIconViewStore;
++    }
++
++    @Override
++    public void start() {
++        if (sStarted) return;
++        sStarted = true;
++        if (Settings.Global.getInt(context.getContentResolver(), "motolc_disabled", 0) == 1) {
++            Log.w(TAG, "LiveContent desactivado (motolc_disabled=1)");
++            return;
++        }
++        // Vigilante de bucle: si SystemUI muere varias veces seguidas con el injerto
++        // activo (crash nativo, ANR, kill), el handler de excepciones no llega a correr.
++        // Se cuentan los arranques y se apaga tras MAX_DEATH_ATTEMPTS sin estabilizar.
++        int deaths = Settings.Global.getInt(context.getContentResolver(), "motolc_deaths", 0);
++        if (deaths >= MAX_DEATH_ATTEMPTS) {
++            Log.w(TAG, "LiveContent desactivado por " + deaths + " muertes seguidas");
++            Settings.Global.putInt(context.getContentResolver(), "motolc_disabled", 1);
++            return;
++        }
++        Settings.Global.putInt(context.getContentResolver(), "motolc_deaths", deaths + 1);
++        installCrashGuard();
++        // Después del arranque, en el hilo principal (CliFeature/Assert y vistas lo requieren).
++        mainHandler.postDelayed(() -> {
++            try {
++                new MotoLiveContentGraft(this).start(context);
++                installHunSuppressor();
++                // Estabilizado: se borra el contador de muertes.
++                mainHandler.postDelayed(() -> markHealthy(context), 12000);
++            } catch (Throwable t) {
++                LcLog.INSTANCE.fail("graft", t);
++                // Un fallo de arranque del injerto cuenta igual que una muerte.
++                try {
++                    int d = Settings.Global.getInt(context.getContentResolver(), "motolc_deaths", 0);
++                    Settings.Global.putInt(context.getContentResolver(), "motolc_deaths", d + 1);
++                } catch (Throwable ignored) {
++                }
++            }
++        }, 5000);
++    }
++
++    /**
++     * El stock no muestra heads-up para live content: lo sustituye por el peek. Se registra
++     * un supresor para que el HUN no llegue a nacer (el respaldo en el host solo lo retira
++     * después).
++     */
++    private void installHunSuppressor() {
++        try {
++            visualInterruptionDecisionProvider.get().addLegacySuppressor(
++                    new NotificationInterruptSuppressor() {
++                        @Override
++                        public String getName() {
++                            return "MotoLiveContent";
++                        }
++
++                        @Override
++                        public boolean suppressAwakeHeadsUp(NotificationEntry entry) {
++                            try {
++                                return MotoLiveContentEligibility.isLiveContent(entry);
++                            } catch (Throwable t) {
++                                return false;
++                            }
++                        }
++                    });
++            LcLog.INSTANCE.stage("hun_suppressor_ok");
++        } catch (Throwable t) {
++            LcLog.INSTANCE.fail("hun_suppressor", t);
++        }
++    }
++
++    /** Si el injerto sobrevive unos segundos, el arranque se considera sano. */
++    static void markHealthy(android.content.Context ctx) {
++        try {
++            Settings.Global.putInt(ctx.getContentResolver(), "motolc_deaths", 0);
++        } catch (Throwable ignored) {
++        }
++    }
++
++    private void installCrashGuard() {
++        final Thread.UncaughtExceptionHandler prev = Thread.getDefaultUncaughtExceptionHandler();
++        Thread.setDefaultUncaughtExceptionHandler((th, e) -> {
++            try {
++                String trace = Log.getStackTraceString(e);
++                if (trace.contains("motorola") || trace.contains("livecontent")) {
++                    LcLog.INSTANCE.fail("uncaught", e);
++                    Settings.Global.putInt(context.getContentResolver(), "motolc_disabled", 1);
++                }
++            } catch (Throwable ignored) {
++            }
++            if (prev != null) prev.uncaughtException(th, e);
++        });
++    }
++}
+diff --git a/packages/SystemUI/src/com/android/systemui/statusbar/chips/moto/MotoStockDependency.kt b/packages/SystemUI/src/com/android/systemui/statusbar/chips/moto/MotoStockDependency.kt
+new file mode 100644
+index 000000000000..4fbcbe5ae034
+--- /dev/null
++++ b/packages/SystemUI/src/com/android/systemui/statusbar/chips/moto/MotoStockDependency.kt
+@@ -0,0 +1,154 @@
++package com.android.systemui.statusbar.chips.moto
++
++/**
++ * Replica lo que SystemUIInitializer.init hace en el SystemUI stock de marvel tras
++ * createDependency(): en stock, Dependency.start() fue inlineado por R8 en ese método
++ * (90 mProviders.put + Dependency.setInstance). Dependency y Dependency$$ExternalSyntheticLambda0
++ * no tienen constructor en el dex (R8 lo quitó), por eso se usa allocateInstance.
++ *
++ * Requisito: CliFeature.getInstance(ctx) ya llamado (en el hilo principal) antes de install(),
++ * porque createDependency() lee CliFeature.getExistedInstance().mSupportCli.
++ *
++ * Tabla generada del dex stock (resources/dependency-providers-table.txt).
++ */
++internal object MotoStockDependency {
++    private val TABLE = arrayOf(
++        "mTimeTickHandler" to "TIME_TICK_HANDLER",
++        "mBgLooper" to "BG_LOOPER",
++        "mBroadcastDispatcher" to "com.android.systemui.broadcast.BroadcastDispatcher",
++        "mBluetoothController" to "com.android.systemui.statusbar.policy.BluetoothControllerImpl",
++        "mDeviceProvisionedController" to "com.android.systemui.statusbar.policy.DeviceProvisionedController",
++        "mPluginManager" to "com.android.systemui.plugins.PluginManager",
++        "mPluginPackageConfig" to "com.android.systemui.shared.plugins.PackageConfig",
++        "mAssistManager" to "com.android.systemui.assist.AssistManager",
++        "mTunerService" to "com.android.systemui.tuner.TunerService",
++        "mDarkIconDispatcher" to "com.android.systemui.plugins.DarkIconDispatcher",
++        "mFragmentService" to "com.android.systemui.fragments.FragmentService",
++        "mVolumeDialogController" to "com.android.systemui.plugins.VolumeDialogController",
++        "mUiOffloadThread" to "com.android.systemui.UiOffloadThread",
++        "mLightBarController" to "com.android.systemui.statusbar.phone.LightBarControllerImpl",
++        "mLauncherProxyService" to "com.android.systemui.LauncherProxyService",
++        "mNavBarModeController" to "com.android.systemui.navigationbar.NavigationModeController",
++        "mNavigationBarController" to "com.android.systemui.navigationbar.NavigationBarControllerImpl",
++        "mStatusBarStateController" to "com.android.systemui.plugins.statusbar.StatusBarStateController",
++        "mNotificationMediaManager" to "com.android.systemui.media.NotificationMediaManager",
++        "mSysUiStateFlagsContainer" to "com.android.systemui.model.SysUiState",
++        "mCommandQueue" to "com.motorola.systemui.statusbar.policy.NfcControllerImpl",
++        "mCarrierLabelUpdateMonitor" to "com.android.systemui.moto.CarrierLabelUpdateMonitor",
++        "mCellLocationController" to "com.motorola.systemui.statusbar.policy.CellLocationController",
++        "mMotoTaskBarController" to "com.motorola.taskbar.MotoTaskBarController",
++        "mUiEventLogger" to "com.android.systemui.flags.FeatureFlags",
++        "mNotificationSectionsManagerLazy" to "com.android.systemui.statusbar.notification.stack.NotificationSectionsManager",
++        "mScreenOffAnimationController" to "com.android.systemui.statusbar.phone.ScreenOffAnimationController",
++        "mAmbientStateLazy" to "com.android.systemui.statusbar.notification.stack.AmbientState",
++        "mGroupMembershipManagerLazy" to "com.android.systemui.statusbar.notification.collection.render.GroupMembershipManagerImpl",
++        "mGroupExpansionManagerLazy" to "com.android.systemui.statusbar.notification.collection.render.GroupExpansionManagerImpl",
++        "mSystemUIDialogManagerLazy" to "com.android.systemui.statusbar.phone.SystemUIDialogManager",
++        "mDialogTransitionAnimatorLazy" to "com.android.systemui.animation.DialogTransitionAnimator",
++        "mUserTrackerLazy" to "com.android.systemui.settings.UserTracker",
++        "mSysUIStateDisplaysInteractor" to "com.android.systemui.common.domain.interactor.SysUIStateDisplaysInteractor",
++        "mStatusBarWindowControllerStoreLazy" to "com.android.systemui.statusbar.window.StatusBarWindowControllerStore",
++        "mLockscreenSmartspaceControllerLazy" to "com.android.systemui.statusbar.lockscreen.LockscreenSmartspaceController",
++        "mQSHost" to "com.android.systemui.qs.QSHostAdapter",
++        "mShadeHeaderController" to "com.android.systemui.shade.ShadeHeaderController",
++        "mActivityStarter" to "com.android.systemui.plugins.ActivityStarter",
++        "mVibratorHelper" to "com.android.systemui.statusbar.VibratorHelper",
++        "mMotoPanelViewStyleController" to "com.motorola.systemui.prc.settings.MotoPanelViewStyleControllerImpl",
++        "mMainExecutor" to "MAIN_EXECUTOR",
++        "mWakefulnessLifecycle" to "com.android.systemui.keyguard.WakefulnessLifecycle",
++        "mMetricsManager" to "com.motorola.systemui.metrics.MetricsManagerImpl",
++        "mInputMonitorDispatcher" to "com.android.systemui.touch.InputMonitorDispatcher",
++        "mConfigurationController" to "com.android.systemui.statusbar.policy.ConfigurationController",
++        "mFreeformPillController" to "com.motorola.freeform.FreeformPillController",
++        "mKeyguardStyleController" to "com.android.keyguard.KeyguardStyleController",
++        "mLockscreenNotificationController" to "com.motorola.systemui.lockscreen.LockscreenNotificationController",
++        "mLockscreenMediaPluginController" to "com.motorola.systemui.lockscreen.LockscreenMediaPluginController",
++        "mBreathStateController" to "com.motorola.systemui.doze.BreathStateController",
++        "mMotoClockFaceProvider" to "com.motorola.keyguard.clock.MotoClockFaceProvider",
++        "mMotoKeyguardInteractor" to "com.motorola.systemui.keyguard.domain.interactor.MotoKeyguardInteractor",
++        "mFalsingManager" to "com.android.systemui.plugins.FalsingManager",
++        "mDualSimIconController" to "com.android.systemui.moto.DualSimIconController",
++        "mBackgroundExecutor" to "BACKGROUND_EXECUTOR",
++        "mStatusBarIconController" to "com.android.systemui.statusbar.phone.ui.StatusBarIconController",
++        "mDoubleTapNPController" to "com.motorola.systemui.doubletap.DoubleTapNPController",
++        "mTapSensorManager" to "com.motorola.systemui.sensors.TapSensorManager",
++        "mShadeController" to "com.android.systemui.shade.ShadeController",
++        "mMenuFilter" to "com.android.systemui.accessibility.floatingmenu.MenuFilter",
++        "mPowerInteractor" to "com.android.systemui.power.domain.interactor.PowerInteractor",
++        "mMotoUdfpsAnimationViewController" to "com.motorola.systemui.biometrics.MotoUdfpsAnimationViewController",
++        "mMotoHbmController" to "com.android.systemui.biometrics.MotoHbmController",
++        "mMotoDozeController" to "com.motorola.systemui.doze.MotoDozeController",
++        "mMotoMediaSessionUtils" to "com.motorola.systemui.media.MotoMediaSessionUtils",
++        "mKeyguardMediaController" to "com.android.systemui.media.controls.ui.controller.KeyguardMediaController",
++        "mSecureLockManager" to "com.motorola.systemui.security.SecureLockManager",
++        "mKeyguardSecurityModel" to "com.android.keyguard.KeyguardSecurityModel",
++        "mDozeParameters" to "com.android.systemui.statusbar.phone.DozeParameters",
++        "mMotoBurnInController" to "com.android.systemui.doze.MotoBurnInController",
++        "mLightRevealScrimInteractor" to "com.android.systemui.keyguard.domain.interactor.LightRevealScrimInteractor",
++        "mDozeTransitionListener" to "com.android.systemui.doze.DozeTransitionListener",
++        "mBiometricUnlockController" to "com.android.systemui.statusbar.phone.BiometricUnlockController",
++        "mKeyguardStateController" to "com.android.systemui.statusbar.policy.KeyguardStateController",
++        "mMotoShadeInteractor" to "com.motorola.systemui.shade.domain.interactor.MotoShadeInteractor",
++        "mScreenLifecycle" to "com.android.systemui.keyguard.ScreenLifecycle",
++        "mNotificationLockscreenUserManager" to "com.android.systemui.statusbar.NotificationLockscreenUserManager",
++        "mMediaCarouselController" to "com.android.systemui.media.controls.ui.controller.MediaCarouselController",
++        "mWallpaperColorUtils" to "com.motorola.systemui.media.WallpaperColorUtils",
++        "mMotoMediaManager" to "com.motorola.systemui.media.MotoMediaManager",
++        "mBluetoothViewModel" to "com.motorola.systemui.prc.bluetooth.ui.viewmodel.BluetoothViewModel",
++        "mCliDependencyLazy" to "com.motorola.systemui.cli.CliDependency",
++        "mNotificationRemoteInputManager" to "com.android.systemui.statusbar.NotificationRemoteInputManager",
++        "mKeyguardIndicationController" to "com.android.systemui.statusbar.KeyguardIndicationController",
++        "mEldinFeatureController" to "com.android.systemui.moto.EldinFeatureController",
++        "mCustomRemoteInputManager" to "com.motorola.systemui.notification.remotinput.CustomRemoteInputManager",
++        "mEldinContainerViewController" to "com.motorola.systemui.notification.collection.render.EldinContainerViewController",
++        "mLiveContentInteractor" to "com.motorola.systemui.notification.livecontent.domain.interactor.LiveContentInteractor",
++        "mLiveContentSettings" to "com.motorola.systemui.notification.livecontent.LiveContentSettings",
++    )
++
++    fun install(comp: Any, loader: ClassLoader): Any {
++        val depCls = loader.loadClass("com.android.systemui.Dependency")
++        val lambdaCls = loader.loadClass("com.android.systemui.Dependency\$\$ExternalSyntheticLambda0")
++        val dep = comp.javaClass.getMethod("createDependency").invoke(comp)!!
++
++        val unsafeCls = Class.forName("sun.misc.Unsafe")
++        val unsafe = unsafeCls.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null)
++        val alloc = unsafeCls.getMethod("allocateInstance", Class::class.java)
++        val f0 = lambdaCls.getDeclaredField("f\$0").apply { isAccessible = true }
++
++        @Suppress("UNCHECKED_CAST")
++        val providers = depCls.getDeclaredField("mProviders")
++            .apply { isAccessible = true }
++            .get(dep) as android.util.ArrayMap<Any, Any>
++
++        var ok = 0
++        val missing = ArrayList<String>()
++        for ((field, key) in TABLE) {
++            try {
++                val lazy = depCls.getDeclaredField(field).apply { isAccessible = true }.get(dep)
++                if (lazy == null) {
++                    missing.add("$field=null")
++                    continue
++                }
++                val k: Any =
++                    if (key.contains('.')) loader.loadClass(key)
++                    else depCls.getField(key).get(null)!!
++                val wrapper = alloc.invoke(unsafe, lambdaCls)
++                f0.set(wrapper, lazy)
++                providers[k] = wrapper
++                ok++
++            } catch (t: Throwable) {
++                missing.add("$field: " + t.javaClass.simpleName)
++            }
++        }
++        depCls.getMethod("setInstance", depCls).invoke(null, dep)
++
++        val sd = depCls.getDeclaredField("sDependency").apply { isAccessible = true }
++        val cli = depCls.getDeclaredField("mIsSupportCli").apply { isAccessible = true }
++        android.util.Log.i(
++            "MotoLC",
++            "Dependency stock: providers=$ok faltan=$missing sDependency=" +
++                (sd.get(null) === dep) + " mIsSupportCli=" + cli.getBoolean(dep),
++        )
++        return dep
++    }
++}
+diff --git a/packages/SystemUI/src/com/android/systemui/statusbar/pipeline/shared/ui/composable/StatusBarRoot.kt b/packages/SystemUI/src/com/android/systemui/statusbar/pipeline/shared/ui/composable/StatusBarRoot.kt
+index b1289194e516..b608d6ffb0d9 100644
+--- a/packages/SystemUI/src/com/android/systemui/statusbar/pipeline/shared/ui/composable/StatusBarRoot.kt
++++ b/packages/SystemUI/src/com/android/systemui/statusbar/pipeline/shared/ui/composable/StatusBarRoot.kt
+@@ -16,6 +16,11 @@
+ 
+ package com.android.systemui.statusbar.pipeline.shared.ui.composable
+ 
++import androidx.compose.ui.zIndex
++import com.android.systemui.statusbar.chips.moto.MotoChipOverlay
++import com.android.systemui.statusbar.chips.moto.MotoHeadlineState
++import androidx.compose.ui.draw.alpha
++import androidx.compose.runtime.collectAsState
+ import android.content.Context
+ import android.graphics.Rect
+ import android.view.LayoutInflater
+@@ -260,6 +265,14 @@ fun StatusBarRoot(
+         return
+     }
+ 
++    // PARCHE Moto: con el chip de LiveContent visible (o la barra expandida) se oculta
++    // todo el contenido superior (reloj, iconos de estado y de notificaciones).
++    val headlineVisibleState by MotoHeadlineState.visible.collectAsState()
++    val shadeExpandedState by MotoHeadlineState.shadeExpanded.collectAsState()
++    // Las pills (reloj/batería estilo Moto) NO se ocultan por el chip; solo al expandir
++    // la cortina.
++    val hideTopContent = shadeExpandedState
++
+     Box {
+         AndroidView(
+             factory = { context ->
+@@ -377,6 +390,7 @@ fun StatusBarRoot(
+             },
+             modifier =
+                 modifier
++                    .alpha(if (hideTopContent) 0f else 1f)
+                     .thenIf(StatusBarEventForwardingModernization.isEnabled) {
+                         Modifier.pointerInput(Unit) {
+                                 if (ViewFlags.scrollToTop()) {
+@@ -417,6 +431,15 @@ fun StatusBarRoot(
+             parent.initOnBackPressedDispatcherOwner(lifecycle, force = true)
+             headlineComposer.Content(headlineViewModel, modifier = Modifier.align(Alignment.Center))
+         }
++
++        // PARCHE Moto: chip de LiveContent pintado dentro de la ventana de la barra (el
++        // toque lo maneja la barra, no una ventana aparte).
++        MotoChipOverlay(
++            modifier =
++                Modifier
++                    .align(Alignment.TopCenter)
++                    .zIndex(20f),
++        )
+     }
+ }
+ 
+@@ -542,7 +565,9 @@ private fun addStartSideComposable(
+                     }
+ 
+                 val chipsVisibilityModel = statusBarViewModel.ongoingActivityChips
+-                if (chipsVisibilityModel.areChipsAllowed && !islandEnabled) {
++                // PARCHE Moto: con el chip de LiveContent visible no se pintan los nativos.
++                val motoChipShown by MotoHeadlineState.visible.collectAsState()
++                if (chipsVisibilityModel.areChipsAllowed && !islandEnabled && !motoChipShown) {
+                     OngoingActivityChips(
+                         chips = chipsVisibilityModel.chips,
+                         iconViewStore = iconViewStore,
+@@ -589,8 +614,12 @@ private fun addStartSideComposable(
+                     )
+                 setContent {
+                     val chipsModel = statusBarViewModel.ongoingActivityChips
++                    // PARCHE Moto: la isla nativa se calla mientras se ve el chip de LiveContent
++                    // (antes quedaba debajo del nuestro, en el mismo sitio).
++                    val motoChipShown by MotoHeadlineState.visible.collectAsState()
+                     if (
+                         chipsModel.areChipsAllowed &&
++                            !motoChipShown &&
+                             chipsModel.chips.active.any { !it.isHidden }
+                     ) {
+                         Box(

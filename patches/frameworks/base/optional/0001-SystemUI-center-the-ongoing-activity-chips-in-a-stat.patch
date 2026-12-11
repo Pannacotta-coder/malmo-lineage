@@ -1,0 +1,255 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Pannacotta <cesarca0312@gmail.com>
+Date: Sun, 29 Nov 2026 10:47:06 -0600
+Subject: [PATCH 1/2] SystemUI: center the ongoing-activity chips in a status
+ bar island
+
+Optional.  Moves the ongoing-activity ("Live Updates") chips from the
+start side of the status bar to a centered black pill, enabled by
+config_statusBarChipIsland.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../drawable/status_bar_chip_island_bg.xml    | 10 +++
+ packages/SystemUI/res/layout/status_bar.xml   | 10 +++
+ .../SystemUI/res/values/config_island.xml     |  5 ++
+ .../chips/ui/compose/OngoingActivityChip.kt   | 19 +++++-
+ .../chips/ui/compose/OngoingActivityChips.kt  |  5 +-
+ .../shared/ui/composable/StatusBarRoot.kt     | 62 ++++++++++++++++++-
+ 6 files changed, 106 insertions(+), 5 deletions(-)
+ create mode 100644 packages/SystemUI/res/drawable/status_bar_chip_island_bg.xml
+ create mode 100644 packages/SystemUI/res/values/config_island.xml
+
+diff --git a/packages/SystemUI/res/drawable/status_bar_chip_island_bg.xml b/packages/SystemUI/res/drawable/status_bar_chip_island_bg.xml
+new file mode 100644
+index 000000000000..f463588c960e
+--- /dev/null
++++ b/packages/SystemUI/res/drawable/status_bar_chip_island_bg.xml
+@@ -0,0 +1,10 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- Fondo de la "isla" de Live Updates: pastilla negra con borde sutil. -->
++<shape xmlns:android="http://schemas.android.com/apk/res/android"
++    android:shape="rectangle">
++    <solid android:color="#E6000000" />
++    <corners android:radius="26dp" />
++    <stroke
++        android:width="1dp"
++        android:color="#1AFFFFFF" />
++</shape>
+diff --git a/packages/SystemUI/res/layout/status_bar.xml b/packages/SystemUI/res/layout/status_bar.xml
+index 799ac531193c..88fc77d1f119 100644
+--- a/packages/SystemUI/res/layout/status_bar.xml
++++ b/packages/SystemUI/res/layout/status_bar.xml
+@@ -199,6 +199,16 @@
+         </FrameLayout>
+     </LinearLayout>
+ 
++    <!-- Contenedor de la "isla" de Live Updates: chips centrados en una pastilla. -->
++    <FrameLayout
++        android:id="@+id/status_bar_chip_island"
++        android:layout_width="match_parent"
++        android:layout_height="@dimen/status_bar_height"
++        android:layout_gravity="top|center_horizontal"
++        android:clipChildren="false"
++        android:clipToPadding="false"
++        android:paddingTop="2dp" />
++
+     <com.android.keyguard.AlphaOptimizedLinearLayout
+         android:id="@+id/centered_area"
+         android:gravity="center"
+diff --git a/packages/SystemUI/res/values/config_island.xml b/packages/SystemUI/res/values/config_island.xml
+new file mode 100644
+index 000000000000..56254e7ae0d4
+--- /dev/null
++++ b/packages/SystemUI/res/values/config_island.xml
+@@ -0,0 +1,5 @@
++<?xml version="1.0" encoding="utf-8"?>
++<resources>
++    <!-- Activa los chips de Live Updates centrados en una "isla" (Dynamic Island). -->
++    <bool name="config_statusBarChipIsland">true</bool>
++</resources>
+diff --git a/packages/SystemUI/src/com/android/systemui/statusbar/chips/ui/compose/OngoingActivityChip.kt b/packages/SystemUI/src/com/android/systemui/statusbar/chips/ui/compose/OngoingActivityChip.kt
+index c9e9f618ef62..38092ecc6f62 100644
+--- a/packages/SystemUI/src/com/android/systemui/statusbar/chips/ui/compose/OngoingActivityChip.kt
++++ b/packages/SystemUI/src/com/android/systemui/statusbar/chips/ui/compose/OngoingActivityChip.kt
+@@ -68,6 +68,7 @@ fun OngoingActivityChip(
+     model: OngoingActivityChipModel.Active,
+     iconViewStore: NotificationIconContainerViewBinder.IconViewStore?,
+     modifier: Modifier = Modifier,
++    island: Boolean = false,
+ ) {
+     val contentDescription =
+         when (val icon = model.icon) {
+@@ -78,8 +79,15 @@ fun OngoingActivityChip(
+         }
+ 
+     val borderStroke =
+-        model.colors.outline(LocalContext.current)?.let {
+-            BorderStroke(dimensionResource(R.dimen.ongoing_activity_chip_outline_width), Color(it))
++        if (island) {
++            null
++        } else {
++            model.colors.outline(LocalContext.current)?.let {
++                BorderStroke(
++                    dimensionResource(R.dimen.ongoing_activity_chip_outline_width),
++                    Color(it),
++                )
++            }
+         }
+ 
+     val onClick =
+@@ -110,7 +118,12 @@ fun OngoingActivityChip(
+         }
+ 
+     Expandable(
+-        color = Color(model.colors.background(LocalContext.current).defaultColor),
++        color =
++            if (island) {
++                Color.Transparent
++            } else {
++                Color(model.colors.background(LocalContext.current).defaultColor)
++            },
+         shape =
+             RoundedCornerShape(dimensionResource(id = R.dimen.ongoing_activity_chip_corner_radius)),
+         modifier =
+diff --git a/packages/SystemUI/src/com/android/systemui/statusbar/chips/ui/compose/OngoingActivityChips.kt b/packages/SystemUI/src/com/android/systemui/statusbar/chips/ui/compose/OngoingActivityChips.kt
+index ddbb47938059..b714681937d9 100644
+--- a/packages/SystemUI/src/com/android/systemui/statusbar/chips/ui/compose/OngoingActivityChips.kt
++++ b/packages/SystemUI/src/com/android/systemui/statusbar/chips/ui/compose/OngoingActivityChips.kt
+@@ -50,6 +50,7 @@ fun OngoingActivityChips(
+     iconViewStore: NotificationIconContainerViewBinder.IconViewStore?,
+     onChipBoundsChanged: (String, RectF) -> Unit,
+     modifier: Modifier = Modifier,
++    island: Boolean = false,
+ ) {
+     if (StatusBarChipsReturnAnimations.isEnabled) {
+         SideEffect {
+@@ -69,7 +70,7 @@ fun OngoingActivityChips(
+         Row(
+             // The status bar clock will have some end padding so we don't need as much padding
+             // at the beginning of the row (but we need more padding between chips)
+-            modifier = modifier.fillMaxHeight().padding(start = 4.dp),
++            modifier = modifier.fillMaxHeight().padding(start = if (island) 0.dp else 4.dp),
+             verticalAlignment = Alignment.CenterVertically,
+             horizontalArrangement = Arrangement.spacedBy(8.dp),
+         ) {
+@@ -97,6 +98,7 @@ fun OngoingActivityChips(
+                                 model = it,
+                                 iconViewStore = iconViewStore,
+                                 modifier = chipModifier,
++                                island = island,
+                             )
+                         }
+                     } else {
+@@ -105,6 +107,7 @@ fun OngoingActivityChips(
+                                 model = it,
+                                 iconViewStore = iconViewStore,
+                                 modifier = chipModifier,
++                                island = island,
+                             )
+                         }
+                     }
+diff --git a/packages/SystemUI/src/com/android/systemui/statusbar/pipeline/shared/ui/composable/StatusBarRoot.kt b/packages/SystemUI/src/com/android/systemui/statusbar/pipeline/shared/ui/composable/StatusBarRoot.kt
+index ca323688f1f4..b1289194e516 100644
+--- a/packages/SystemUI/src/com/android/systemui/statusbar/pipeline/shared/ui/composable/StatusBarRoot.kt
++++ b/packages/SystemUI/src/com/android/systemui/statusbar/pipeline/shared/ui/composable/StatusBarRoot.kt
+@@ -26,16 +26,21 @@ import android.view.flags.Flags as ViewFlags
+ import android.widget.FrameLayout
+ import android.widget.LinearLayout
+ import androidx.annotation.VisibleForTesting
++import androidx.compose.animation.animateContentSize
++import androidx.compose.foundation.background
++import androidx.compose.foundation.border
+ import androidx.compose.foundation.gestures.awaitEachGesture
+ import androidx.compose.foundation.gestures.awaitFirstDown
+ import androidx.compose.foundation.layout.Arrangement
+ import androidx.compose.foundation.layout.Box
+ import androidx.compose.foundation.layout.Row
++import androidx.compose.foundation.layout.fillMaxWidth
+ import androidx.compose.foundation.layout.height
+ import androidx.compose.foundation.layout.padding
+ import androidx.compose.foundation.layout.widthIn
+ import androidx.compose.foundation.layout.wrapContentSize
+ import androidx.compose.foundation.layout.wrapContentWidth
++import androidx.compose.foundation.shape.RoundedCornerShape
+ import androidx.compose.runtime.Composable
+ import androidx.compose.runtime.DisposableEffect
+ import androidx.compose.runtime.MutableIntState
+@@ -429,6 +434,7 @@ private fun addStartSideComposable(
+     val startSideContainerView =
+         phoneStatusBarView.requireViewById<View>(R.id.status_bar_start_side_container)
+     val clockView = phoneStatusBarView.requireViewById<Clock>(R.id.clock)
++    val islandEnabled = context.resources.getBoolean(R.bool.config_statusBarChipIsland)
+ 
+     val composeView =
+         ComposeView(context).apply {
+@@ -536,7 +542,7 @@ private fun addStartSideComposable(
+                     }
+ 
+                 val chipsVisibilityModel = statusBarViewModel.ongoingActivityChips
+-                if (chipsVisibilityModel.areChipsAllowed) {
++                if (chipsVisibilityModel.areChipsAllowed && !islandEnabled) {
+                     OngoingActivityChips(
+                         chips = chipsVisibilityModel.chips,
+                         iconViewStore = iconViewStore,
+@@ -569,6 +575,60 @@ private fun addStartSideComposable(
+             )
+         startSideNotifAndChipsView.addView(composeView, 0)
+     }
++
++    if (islandEnabled) {
++        val islandView =
++            phoneStatusBarView.requireViewById<FrameLayout>(R.id.status_bar_chip_island)
++        val islandComposeView =
++            ComposeView(context).apply {
++                layoutParams =
++                    FrameLayout.LayoutParams(
++                        FrameLayout.LayoutParams.MATCH_PARENT,
++                        FrameLayout.LayoutParams.WRAP_CONTENT,
++                        android.view.Gravity.TOP or android.view.Gravity.CENTER_HORIZONTAL,
++                    )
++                setContent {
++                    val chipsModel = statusBarViewModel.ongoingActivityChips
++                    if (
++                        chipsModel.areChipsAllowed &&
++                            chipsModel.chips.active.any { !it.isHidden }
++                    ) {
++                        Box(
++                            modifier = Modifier.fillMaxWidth(),
++                            contentAlignment = Alignment.TopCenter,
++                        ) {
++                            Row(
++                                modifier =
++                                    Modifier.height(28.dp)
++                                        .background(
++                                            color = Color(0xE6000000),
++                                            shape = RoundedCornerShape(26.dp),
++                                        )
++                                        .border(
++                                            width = 1.dp,
++                                            color = Color(0x1AFFFFFF),
++                                            shape = RoundedCornerShape(26.dp),
++                                        )
++                                        .padding(horizontal = 10.dp)
++                                        .animateContentSize(),
++                                verticalAlignment = Alignment.CenterVertically,
++                                horizontalArrangement = Arrangement.Center,
++                            ) {
++                                OngoingActivityChips(
++                                    chips = chipsModel.chips,
++                                    iconViewStore = iconViewStore,
++                                    onChipBoundsChanged =
++                                        statusBarViewModel::onChipBoundsChanged,
++                                    island = true,
++                                    modifier = Modifier.widthIn(max = 320.dp),
++                                )
++                            }
++                        }
++                    }
++                }
++            }
++        islandView.addView(islandComposeView)
++    }
+ }
+ 
+ @VisibleForTesting
