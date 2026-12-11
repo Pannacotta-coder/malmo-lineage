@@ -1,0 +1,26 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Pannacotta <cesarca0312@gmail.com>
+Date: Thu, 10 Dec 2026 20:47:36 -0600
+Subject: [PATCH 26/27] kleaf: blair: ship the malmo DTBO overlay
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ kleaf-scripts/blair_dtbs.bzl | 5 ++++-
+ 1 file changed, 4 insertions(+), 1 deletion(-)
+
+diff --git a/kleaf-scripts/blair_dtbs.bzl b/kleaf-scripts/blair_dtbs.bzl
+index a945450723ad..9d45cb805dd1 100644
+--- a/kleaf-scripts/blair_dtbs.bzl
++++ b/kleaf-scripts/blair_dtbs.bzl
+@@ -9,7 +9,10 @@ _blair_dtbs = [
+     "blair-moto-base.dtb",
+ ]
+ 
+-_blair_dtbos = []
++_blair_dtbos = [
++    # keep in sync with qcom/platform_map.bzl in blair-devicetrees
++    "blair-malmo-overlay.dtbo",
++]
+ 
+ def is_blair_target(target):
+     return target.startswith("blair")

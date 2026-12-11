@@ -1,0 +1,36 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Pannacotta <cesarca0312@gmail.com>
+Date: Sat, 5 Dec 2026 15:30:24 -0600
+Subject: [PATCH 11/27] kleaf: mark zram/zsmalloc unprotected for blair
+
+get_unprotected_vendor_modules_list("blair_perf") would otherwise return
+an empty list while blair, like every other LA target, builds zram.ko and
+zsmalloc.ko as unprotected vendor modules (CONFIG_ZRAM=m and
+CONFIG_ZSMALLOC=m are enabled in configs/blair_perf.bzl).  Every other
+target_variant in configs/*.bzl has an entry in this map; add the two
+blair ones with the same modules.
+---
+ kleaf-scripts/modules_unprotected.bzl | 10 ++++++++++
+ 1 file changed, 10 insertions(+)
+
+diff --git a/kleaf-scripts/modules_unprotected.bzl b/kleaf-scripts/modules_unprotected.bzl
+index 44bf5fb8dcd6..57c68d421459 100644
+--- a/kleaf-scripts/modules_unprotected.bzl
++++ b/kleaf-scripts/modules_unprotected.bzl
+@@ -40,6 +40,16 @@ _unprotected_modules_map = {
+         "drivers/block/zram/zram.ko",
+         "mm/zsmalloc.ko",
+     ],
++    "blair_consolidate": [
++        # keep sorted
++        "drivers/block/zram/zram.ko",
++        "mm/zsmalloc.ko",
++    ],
++    "blair_perf": [
++        # keep sorted
++        "drivers/block/zram/zram.ko",
++        "mm/zsmalloc.ko",
++    ],
+     "monaco_consolidate": [
+         # keep sorted
+         "drivers/block/zram/zram.ko",

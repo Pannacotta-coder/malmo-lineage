@@ -1,0 +1,190 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Pannacotta <cesarca0312@gmail.com>
+Date: Thu, 10 Dec 2026 20:47:36 -0600
+Subject: [PATCH 15/27] power: supply: qcom: export the Motorola votable
+ helpers from qpnp-smb5
+
+Add pmic_vote_force_* accessors to pmic-voter and the mmi_* wrappers
+(mmi-pmic-voter.c) that the Motorola charger drivers link against.
+They are built into qpnp-smb5-main.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ drivers/power/supply/qcom/Makefile         |  2 +-
+ drivers/power/supply/qcom/mmi-pmic-voter.c | 60 ++++++++++++++++++++++
+ drivers/power/supply/qcom/modules.bzl      |  1 +
+ drivers/power/supply/qcom/pmic-voter.c     | 27 ++++++++++
+ include/linux/mmi-pmic-voter.h             | 19 +++++++
+ include/linux/pmic-voter.h                 |  5 ++
+ 6 files changed, 113 insertions(+), 1 deletion(-)
+ create mode 100644 drivers/power/supply/qcom/mmi-pmic-voter.c
+ create mode 100644 include/linux/mmi-pmic-voter.h
+
+diff --git a/drivers/power/supply/qcom/Makefile b/drivers/power/supply/qcom/Makefile
+index 1497c3a6a69e..ba91da6eb764 100644
+--- a/drivers/power/supply/qcom/Makefile
++++ b/drivers/power/supply/qcom/Makefile
+@@ -3,7 +3,7 @@
+ ccflags-y += -I$(src)
+ 
+ obj-$(CONFIG_QPNP_SMB5) += qpnp-smb5-main.o
+-qpnp-smb5-main-objs += storm-watch.o step-chg-jeita.o battery.o smb5-lib.o pmic-voter.o battery-profile-loader.o smb5-iio.o smbx-get-chan.o qpnp-smb5.o schgm-flash.o
++qpnp-smb5-main-objs += storm-watch.o step-chg-jeita.o battery.o smb5-lib.o pmic-voter.o mmi-pmic-voter.o battery-profile-loader.o smb5-iio.o smbx-get-chan.o qpnp-smb5.o schgm-flash.o
+ 
+ obj-$(CONFIG_QPNP_QG) += qcom-qpnp-qg.o
+ qcom-qpnp-qg-objs += qpnp-qg.o battery-profile-loader.o pmic-voter.o qg-util.o qg-soc.o qg-sdam.o qg-battery-profile.o qg-profile-lib.o fg-alg.o
+diff --git a/drivers/power/supply/qcom/mmi-pmic-voter.c b/drivers/power/supply/qcom/mmi-pmic-voter.c
+new file mode 100644
+index 000000000000..cac27fa884f4
+--- /dev/null
++++ b/drivers/power/supply/qcom/mmi-pmic-voter.c
+@@ -0,0 +1,60 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * Copyright (c) 2015-2017, 2019-2020, The Linux Foundation. All rights reserved.
++ */
++
++#include <linux/string.h>
++#include <linux/pmic-voter.h>
++#include <linux/mmi-pmic-voter.h>
++
++int mmi_get_effective_result(struct votable *votable)
++{
++	if(votable)
++		return get_effective_result(votable);
++
++	return -EINVAL;
++}
++EXPORT_SYMBOL(mmi_get_effective_result);
++
++int mmi_vote(struct votable *votable, const char *client_str, bool enabled, int val)
++{
++	if(votable)
++		return vote(votable, client_str, enabled, val);
++
++	return -EINVAL;
++}
++EXPORT_SYMBOL(mmi_vote);
++
++int mmi_rerun_election(struct votable *votable)
++{
++	if(votable)
++		return rerun_election(votable);
++
++	return -EINVAL;
++}
++EXPORT_SYMBOL(mmi_rerun_election);
++
++struct votable *mmi_find_votable(const char *name)
++{
++	return find_votable(name);
++}
++EXPORT_SYMBOL(mmi_find_votable);
++
++int mmi_pmic_vote_force_val_set(struct votable *votable, u32 val)
++{
++	return pmic_vote_force_val_set(votable, val);
++}
++EXPORT_SYMBOL(mmi_pmic_vote_force_val_set);
++
++int mmi_pmic_vote_force_active_get(struct votable *votable, u64 *val)
++{
++	return pmic_vote_force_active_get(votable, val);
++}
++EXPORT_SYMBOL(mmi_pmic_vote_force_active_get);
++
++int mmi_pmic_vote_force_active_set(struct votable *votable, u64 val)
++{
++	return pmic_vote_force_active_set(votable, val);
++}
++EXPORT_SYMBOL(mmi_pmic_vote_force_active_set);
++
+diff --git a/drivers/power/supply/qcom/modules.bzl b/drivers/power/supply/qcom/modules.bzl
+index ef5dc7660d95..6d5f3d2a953d 100644
+--- a/drivers/power/supply/qcom/modules.bzl
++++ b/drivers/power/supply/qcom/modules.bzl
+@@ -18,6 +18,7 @@ def register_modules(registry):
+             "drivers/power/supply/qcom/battery.c",
+             "drivers/power/supply/qcom/smb5-lib.c",
+             "drivers/power/supply/qcom/pmic-voter.c",
++            "drivers/power/supply/qcom/mmi-pmic-voter.c",
+             "drivers/power/supply/qcom/battery-profile-loader.c",
+             "drivers/power/supply/qcom/smb5-iio.c",
+             "drivers/power/supply/qcom/smbx-get-chan.c",
+diff --git a/drivers/power/supply/qcom/pmic-voter.c b/drivers/power/supply/qcom/pmic-voter.c
+index d843136611c6..e37d58120740 100644
+--- a/drivers/power/supply/qcom/pmic-voter.c
++++ b/drivers/power/supply/qcom/pmic-voter.c
+@@ -642,6 +642,33 @@ out:
+ DEFINE_DEBUGFS_ATTRIBUTE(votable_force_ops, force_active_get, force_active_set,
+ 		"%lld\n");
+ 
++/* Motorola: force-vote helpers, wrapped and exported by mmi-pmic-voter.c */
++int pmic_vote_force_val_set(struct votable *votable, u32 val)
++{
++	if (votable) {
++		votable->force_val = val;
++		return 0;
++	}
++
++	return -EINVAL;
++}
++
++int pmic_vote_force_active_get(struct votable *votable, u64 *val)
++{
++	if (votable)
++		return force_active_get(votable, val);
++
++	return -EINVAL;
++}
++
++int pmic_vote_force_active_set(struct votable *votable, u64 val)
++{
++	if (votable)
++		return force_active_set(votable, val);
++
++	return -EINVAL;
++}
++
+ static int show_votable_clients(struct seq_file *m, void *data)
+ {
+ 	struct votable *votable = m->private;
+diff --git a/include/linux/mmi-pmic-voter.h b/include/linux/mmi-pmic-voter.h
+new file mode 100644
+index 000000000000..2879839600cc
+--- /dev/null
++++ b/include/linux/mmi-pmic-voter.h
+@@ -0,0 +1,19 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * Copyright (c) 2015-2017, 2019-2020, The Linux Foundation. All rights reserved.
++ */
++
++ #ifndef __MMI_PMIC_VOTER_H
++#define __MMI_PMIC_VOTER_H
++
++#include <linux/pmic-voter.h>
++
++int mmi_get_effective_result(struct votable *votable);
++int mmi_vote(struct votable *votable, const char *client_str, bool enabled, int val);
++int mmi_rerun_election(struct votable *votable);
++struct votable *mmi_find_votable(const char *name);
++int mmi_pmic_vote_force_val_set(struct votable *votable, u32 val);
++int mmi_pmic_vote_force_active_get(struct votable *votable, u64 *val);
++int mmi_pmic_vote_force_active_set(struct votable *votable, u64 val);
++
++#endif /* __MMI_PMIC_VOTER_H */
+diff --git a/include/linux/pmic-voter.h b/include/linux/pmic-voter.h
+index 2737ab36fc33..1904ca1d7145 100644
+--- a/include/linux/pmic-voter.h
++++ b/include/linux/pmic-voter.h
+@@ -45,4 +45,9 @@ void destroy_votable(struct votable *votable);
+ void lock_votable(struct votable *votable);
+ void unlock_votable(struct votable *votable);
+ 
++/* Motorola: see pmic-voter.c / mmi-pmic-voter.c */
++int pmic_vote_force_val_set(struct votable *votable, u32 val);
++int pmic_vote_force_active_get(struct votable *votable, u64 *val);
++int pmic_vote_force_active_set(struct votable *votable, u64 val);
++
+ #endif /* __PMIC_VOTER_H */

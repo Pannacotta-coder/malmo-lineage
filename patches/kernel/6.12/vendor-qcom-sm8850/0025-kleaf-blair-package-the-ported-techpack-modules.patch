@@ -1,0 +1,125 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Pannacotta <cesarca0312@gmail.com>
+Date: Thu, 10 Dec 2026 20:47:36 -0600
+Subject: [PATCH 25/27] kleaf: blair: package the ported techpack modules
+
+audio, securemsm, graphics, display, BT, video, IPA, WLAN platform and
+qcacld, camera, fastrpc, NXP NFC and the rmnet data path.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ kleaf-scripts/techpack_modules.bzl | 101 +++++++++++++++++++++++++++--
+ 1 file changed, 94 insertions(+), 7 deletions(-)
+
+diff --git a/kleaf-scripts/techpack_modules.bzl b/kleaf-scripts/techpack_modules.bzl
+index 7069d7eaa50f..f11180ccc89d 100755
+--- a/kleaf-scripts/techpack_modules.bzl
++++ b/kleaf-scripts/techpack_modules.bzl
+@@ -4,13 +4,100 @@ load("@rules_pkg//pkg:mappings.bzl", "pkg_files", "strip_prefix")
+ 
+ def define_techpack_modules(target, msm_target, variant):
+     if msm_target == "blair":
+-        # blair (SM6375) has no techpack targets yet: the sm8850 modules repo
+-        # (SOC_MODULES_REPO_PATH) only defines <target>_* rules for the
+-        # sm8850 family, and the 6.1 blair build got camera/display/video/
+-        # audio from the sm6375 modules repo.  Return an empty list until
+-        # those rules exist; the caller only extends its dist_data with it,
+-        # so no rule is created and the dist stays coherent.
+-        return []
++        # blair (SM6375) only has the audio-kernel, securemsm-kernel,
++        # graphics-kernel (msm_kgsl) and display-drivers (msm_drm) techpacks
++        # ported to the 6.12 modules repo so far.  Like the sm8850 targets,
++        # the rules are named after the build stem, which is blair_perf /
++        # blair_consolidate here (see define_single_android_build), so target
++        # is the rule prefix.
++        #
++        # audio-kernel/build/blair.bzl used to declare only the "consolidate"
++        # and "gki" variants; the "gki" rules have no blair_gki_base_kernel,
++        # so the "perf" variant was added there for blair_perf.
++        #
++        # Shipped modules.  audio-kernel/build/blair.bzl also defines
++        # audpkt_ion_dlkm and the codec modules that machine_dlkm depends on
++        # (lpass_cdc, wcd939x, wsa883x/884x, wcd9378, ...), but those are
++        # build-only for blair and are not packaged in the dist.
++        audio_kernel_modules = [
++            "audpkt_ion_dlkm",
++            "q6_dlkm",
++            "spf_core_dlkm",
++            "machine_dlkm",
++            "q6_notifier_dlkm",
++            "adsp_loader_dlkm",
++            "audio_prm_dlkm",
++            "q6_pdr_dlkm",
++            "gpr_dlkm",
++            "audio_pkt_dlkm",
++            "pinctrl_lpi_dlkm",
++            "swr_dlkm",
++            "swr_ctrl_dlkm",
++            "snd_event_dlkm",
++            "wcd_core_dlkm",
++            "mbhc_dlkm",
++            "wcd9xxx_dlkm",
++            "stub_dlkm",
++            "bolero_cdc_dlkm",
++            "va_macro_dlkm",
++            "tx_macro_dlkm",
++            "rx_macro_dlkm",
++            "wsa881x_analog_dlkm",
++            "fs1815_dlkm",  # malmo speaker amps (proposal 023)
++            "wcd937x_dlkm",
++            "wcd937x_slave_dlkm",
++            "wcd938x_dlkm",
++            "wcd938x_slave_dlkm",
++        ]
++
++        # Keep in sync with securemsm-kernel/build/blair.bzl.
++        securemsm_kernel_modules = [
++            "smcinvoke_dlkm",
++            "tz_log_dlkm",
++            "hdcp_qseecom_dlkm",
++            "qce50_dlkm",
++            "qcedev-mod_dlkm",
++            "qrng_dlkm",
++            "qcrypto-msm_dlkm",
++            "smmu_proxy_dlkm",
++            "qseecom_dlkm",
++            "tmecom-intf_dlkm",
++        ]
++
++        return [
++            "//{}/qcom/opensource/audio-kernel:{}_{}".format(SOC_MODULES_REPO_PATH, target, module)
++            for module in audio_kernel_modules
++        ] + [
++            "//{}/qcom/opensource/securemsm-kernel:{}_{}".format(SOC_MODULES_REPO_PATH, target, module)
++            for module in securemsm_kernel_modules
++        ] + [
++            "//{}/qcom/opensource/graphics-kernel:{}_msm_kgsl".format(SOC_MODULES_REPO_PATH, target),
++            "//{}/qcom/opensource/display-drivers:{}_msm_drm".format(SOC_MODULES_REPO_PATH, target),
++            "//{}/qcom/opensource/bt-kernel:{}_btpower".format(SOC_MODULES_REPO_PATH, target),
++            "//{}/qcom/opensource/bt-kernel:{}_bt_fm_slim".format(SOC_MODULES_REPO_PATH, target),
++            "//{}/qcom/opensource/video-driver:{}_video_modules".format(SOC_MODULES_REPO_PATH, target),
++            "//{}/qcom/opensource/dataipa:{}_ipam".format(SOC_MODULES_REPO_PATH, target),
++            "//{}/qcom/opensource/dataipa:{}_gsim".format(SOC_MODULES_REPO_PATH, target),
++            "//{}/qcom/opensource/dataipa:{}_ipanetm".format(SOC_MODULES_REPO_PATH, target),
++            "//{}/qcom/opensource/wlan/platform:{}_icnss2".format(SOC_MODULES_REPO_PATH, target),
++            "//{}/qcom/opensource/wlan/platform:{}_cnss_nl".format(SOC_MODULES_REPO_PATH, target),
++            "//{}/qcom/opensource/wlan/platform:{}_cnss_prealloc".format(SOC_MODULES_REPO_PATH, target),
++            "//{}/qcom/opensource/wlan/platform:{}_cnss_utils".format(SOC_MODULES_REPO_PATH, target),
++            "//{}/qcom/opensource/wlan/platform:{}_wlan_firmware_service".format(SOC_MODULES_REPO_PATH, target),
++            "//{}/qcom/opensource/wlan/qcacld-3.0:{}_qca_cld_qca6750".format(SOC_MODULES_REPO_PATH, target),
++            "//{}/qcom/opensource/camera-kernel:{}_camera".format(SOC_MODULES_REPO_PATH, target),
++            "//{}/qcom/opensource/dsp-kernel:{}_frpc-adsprpc".format(SOC_MODULES_REPO_PATH, target),
++            "//{}/nxp/opensource/driver:{}_nxp-nci".format(SOC_MODULES_REPO_PATH, target),
++            # rmnet data path (mobile data), proposal 026
++            "//{}/qcom/opensource/datarmnet:{}_rmnet_ctl".format(SOC_MODULES_REPO_PATH, target),
++            "//{}/qcom/opensource/datarmnet:{}_rmnet_core".format(SOC_MODULES_REPO_PATH, target),
++            "//{}/qcom/opensource/datarmnet-ext/mem:{}_rmnet_mem".format(SOC_MODULES_REPO_PATH, target),
++            "//{}/qcom/opensource/datarmnet-ext/offload:{}_offload".format(SOC_MODULES_REPO_PATH, target),
++            "//{}/qcom/opensource/datarmnet-ext/perf:{}_perf".format(SOC_MODULES_REPO_PATH, target),
++            "//{}/qcom/opensource/datarmnet-ext/perf_tether:{}_perf_tether".format(SOC_MODULES_REPO_PATH, target),
++            "//{}/qcom/opensource/datarmnet-ext/shs:{}_shs".format(SOC_MODULES_REPO_PATH, target),
++            "//{}/qcom/opensource/datarmnet-ext/wlan:{}_wlan".format(SOC_MODULES_REPO_PATH, target),
++        ]
+ 
+     techpack_targets = [
+         "//{}/qcom/opensource/fingerprint:{}_qbt_handler".format(SOC_MODULES_REPO_PATH, target),

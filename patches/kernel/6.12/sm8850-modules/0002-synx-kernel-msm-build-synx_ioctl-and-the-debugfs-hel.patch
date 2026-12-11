@@ -1,0 +1,28 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Pannacotta <cesarca0312@gmail.com>
+Date: Thu, 10 Dec 2026 20:47:54 -0600
+Subject: [PATCH 2/2] synx-kernel: msm: build synx_ioctl and the debugfs
+ helpers in the Kbuild
+
+synx.c calls synx_open/synx_ioctl/synx_close from synx_ioctl.c and
+synx_debugfs.c calls the synx_debugfs_util_* helpers, but the Kbuild
+(non-Bazel) build did not link either file.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ qcom/opensource/synx-kernel/msm/Kbuild | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/qcom/opensource/synx-kernel/msm/Kbuild b/qcom/opensource/synx-kernel/msm/Kbuild
+index 76f7392552..d14971ebd2 100644
+--- a/qcom/opensource/synx-kernel/msm/Kbuild
++++ b/qcom/opensource/synx-kernel/msm/Kbuild
+@@ -47,6 +47,7 @@ synx-driver-objs := synx/synx_compat.o synx/synx_stub.o
+ else
+ obj-m += synx/ipclite.o
+ synx-driver-objs := synx/synx.o synx/synx_global.o synx/synx_util.o synx/synx_debugfs.o \
+-			synx/synx_compat.o synx/synx_test_ioctl.o
++			synx/synx_compat.o synx/synx_test_ioctl.o synx/synx_ioctl.o
++synx-driver-$(CONFIG_DEBUG_FS) += synx/synx_debugfs_util.o
+ obj-m += synx/test/ipclite_test.o
+ endif

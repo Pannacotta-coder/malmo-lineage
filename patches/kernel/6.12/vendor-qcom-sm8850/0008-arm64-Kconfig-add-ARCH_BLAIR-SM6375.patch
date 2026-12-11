@@ -1,0 +1,48 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Pannacotta <cesarca0312@gmail.com>
+Date: Sat, 5 Dec 2026 15:29:46 -0600
+Subject: [PATCH 08/27] arm64: Kconfig: add ARCH_BLAIR (SM6375)
+
+Add the platform symbol for blair/SM6375 (Motorola malmo/fogos) so a
+blair kernel build can be configured.
+
+The entry mirrors ARCH_BENGAL and the 6.1 blair entry
+(sm6375-61:arch/arm64/Kconfig.platforms): a plain bool depending on
+ARCH_QCOM, without selects.  Nothing in this tree selects or is gated by
+ARCH_BLAIR yet; the drivers that need the platform (gcc-blair,
+pinctrl-blair) depend on ARM64/GPIOlib instead.
+
+Verified the symbol survives the flattened Kconfig used by Kleaf:
+  KCONFIG_EXT_PREFIX=<staged repo>/ flatten_kconfig.sh Kconfig.msm
+produces 12629 lines with "config ARCH_BLAIR" and no missing sources,
+and the ACK android16-6.12 conf binary parses the result.
+
+No defconfig fragment is added on purpose: Kleaf generates
+blair_perf_defconfig from configs/blair_perf.bzl
+(kleaf-scripts/modules_register.bzl: define_defconfig_fragment), and the
+legacy arch/arm64/configs/vendor/<soc>_perf.config path used by
+build.config.msm.perf does not exist for any 6.12 target.
+---
+ arch/arm64/Kconfig.platforms | 9 +++++++++
+ 1 file changed, 9 insertions(+)
+
+diff --git a/arch/arm64/Kconfig.platforms b/arch/arm64/Kconfig.platforms
+index 57c1d8b0bd8f..374768d119fc 100644
+--- a/arch/arm64/Kconfig.platforms
++++ b/arch/arm64/Kconfig.platforms
+@@ -127,6 +127,15 @@ config ARCH_BENGAL
+ 	  kernel that runs on this chipset or if you are unsure,
+ 	  say 'N' here.
+ 
++config ARCH_BLAIR
++	bool "Enable Support for Qualcomm Technologies, Inc. BLAIR"
++	depends on ARCH_QCOM
++	help
++	  This enables support for the Qualcomm Technologies,
++	  Inc.'s BLAIR (SM6375) chipset. If you do not wish to build a
++	  kernel that runs on this chipset or if you are unsure,
++	  say 'N' here.
++
+ config ARCH_KHAJE
+ 	bool "Enable Support for Qualcomm Technologies, Inc. KHAJE"
+ 	depends on ARCH_QCOM

@@ -1,0 +1,677 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Pannacotta <cesarca0312@gmail.com>
+Date: Sat, 5 Dec 2026 15:29:50 -0600
+Subject: [PATCH 09/27] kleaf: add the blair target skeleton
+
+Define the blair (SM6375) LA target next to bengal so the kernel can start
+to be built for malmo:
+
+ - configs/blair_perf.bzl: bengal_perf_config with the bengal/khaje/scuba/
+   qcm2290 symbols replaced by the blair ones (ARCH_BLAIR, SM_GCC_BLAIR,
+   PINCTRL_BLAIR) plus the blair deltas of the 6.1
+   arch/arm64/configs/vendor/blair_GKI.config that exist in 6.12 (IPCC,
+   RPMH/RPMHPD/CLK_RPMH, COMMAND_DB, MEM_HOOKS, LLCC_PMU, SMSM,
+   EDAC_KRYO_ARM64, GIC_INTERRUPT_ROUTING, I3C_MASTER_MSM_GENI,
+   QTI_HW_KEY_MANAGER_V1, POWER_RESET_QCOM_REBOOT_REASON).
+ - configs/blair_consolidate.bzl: bengal_consolidate_config plus the debug
+   knobs of the 6.1 blair_consolidate.config.
+ - kleaf-scripts/targets/blair.bzl: bengal.bzl pattern with
+   earlycon_addr = "qcom_geni,0x4c8c000" (qupv3_se9_2uart in
+   holi-qupv3.dtsi:61, the same UART/address the 6.1 blair.bzl used) and
+   the earlycon address in board/kernel_vendor cmdline extras.
+ - Build.bazel: load + define_blair(); target_variants.bzl: "blair" in
+   targets; build.config.msm.blair + build.targets for the legacy driver.
+ - techpack_modules.bzl: msm_target == "blair" returns no techpack
+   modules, the sm8850 modules repo has no blair_* rules.
+
+Symbols for drivers that are not ported yet (dispcc/gpucc/debugcc-blair,
+INTERCONNECT_QCOM_BLAIR, PHY_QCOM_UFS_V4_BLAIR) are documented in the
+header of blair_perf.bzl instead of being set: ddk_config would not know
+them.  Dropped CONFIG_RPMSG_QCOM_GLINK_DEBUG (inherited from bengal, the
+symbol does not exist in 6.12).
+
+Static validation: every CONFIG_* of the two bzl files exists in the
+flattened Kconfig (soc repo + ACK android16-6.12 tree); gki_defconfig +
+blair_perf.fragment and + blair_consolidate.fragment parse with the ACK
+conf binary and ARCH_BLAIR=y, SM_GCC_BLAIR=m, PINCTRL_BLAIR=m end up in
+the resulting .config.  No bazel workspace in this environment yet, so
+nothing was actually built.
+---
+ BUILD.bazel                        |   3 +
+ build.config.msm.blair             |  34 +++
+ build.targets                      |   1 +
+ configs/blair_consolidate.bzl      |  43 ++++
+ configs/blair_perf.bzl             | 376 +++++++++++++++++++++++++++++
+ kleaf-scripts/targets/blair.bzl    |  82 +++++++
+ kleaf-scripts/techpack_modules.bzl |   9 +
+ target_variants.bzl                |   1 +
+ 8 files changed, 549 insertions(+)
+ create mode 100644 build.config.msm.blair
+ create mode 100644 configs/blair_consolidate.bzl
+ create mode 100644 configs/blair_perf.bzl
+ create mode 100644 kleaf-scripts/targets/blair.bzl
+
+diff --git a/BUILD.bazel b/BUILD.bazel
+index 30411b3ec61e..615e65a28273 100644
+--- a/BUILD.bazel
++++ b/BUILD.bazel
+@@ -14,6 +14,7 @@ load(":kleaf-scripts/targets/autogvm.bzl", "define_autogvm")
+ load(":kleaf-scripts/targets/autogvmlv.bzl", "define_autogvmlv")
+ load(":kleaf-scripts/targets/bengal.bzl", "define_bengal")
+ load(":kleaf-scripts/targets/bengal_le.bzl", "define_bengal_le")
++load(":kleaf-scripts/targets/blair.bzl", "define_blair")
+ load(
+     ":kleaf-scripts/targets/canoe.bzl",
+     "define_canoe",
+@@ -362,6 +363,8 @@ define_bengal()
+ 
+ define_bengal_le()
+ 
++define_blair()
++
+ define_sun_tuivm()
+ 
+ define_sun_oemvm()
+diff --git a/build.config.msm.blair b/build.config.msm.blair
+new file mode 100644
+index 000000000000..7fec04e50b39
+--- /dev/null
++++ b/build.config.msm.blair
+@@ -0,0 +1,34 @@
++################################################################################
++## Inheriting configs from ACK
++. "${ROOT_DIR}/${SOC_DIR}/build.config.common"
++. "${ROOT_DIR}/${SOC_DIR}/build.config.aarch64"
++
++################################################################################
++## Variant setup
++MSM_ARCH=blair
++VARIANTS=(consolidate perf)
++[ -z "${VARIANT}" ] && VARIANT=consolidate
++
++ABL_SRC=bootable/bootloader/edk2
++BOOT_IMAGE_HEADER_VERSION=4
++BASE_ADDRESS=0x80000000
++PAGE_SIZE=4096
++BUILD_VENDOR_DLKM=1
++PREPARE_SYSTEM_DLKM=1
++SYSTEM_DLKM_MODULES_LIST=${ROOT_DIR}/${KERNEL_DIR}/android/gki_system_dlkm_modules
++SUPER_IMAGE_SIZE=0x10000000
++TRIM_UNUSED_MODULES=1
++BUILD_INIT_BOOT_IMG=1
++MODULES_LIST_ORDER="1"
++[ -z "${DT_OVERLAY_SUPPORT}" ] && DT_OVERLAY_SUPPORT=1
++
++if [ "${KERNEL_CMDLINE_CONSOLE_AUTO}" != "0" ]; then
++	KERNEL_VENDOR_CMDLINE+='console=ttyMSM0,115200n8 earlycon=qcom_geni,0x4c8c000 androidboot.console=ttyMSM0'
++fi
++
++KERNEL_VENDOR_CMDLINE+=' bootconfig '
++
++################################################################################
++## Inheriting MSM configs
++. "${KERNEL_DIR}/build.config.msm.common"
++. "${KERNEL_DIR}/build.config.msm.perf"
+diff --git a/build.targets b/build.targets
+index b7873e295eb8..6ae0e2fa678c 100644
+--- a/build.targets
++++ b/build.targets
+@@ -4,6 +4,7 @@ build.config.msm.sun.allyes
+ build.config.msm.canoe
+ build.config.msm.alor.le
+ build.config.msm.bengal
++build.config.msm.blair
+ build.config.msm.lahaina
+ build.config.msm.monaco
+ build.config.msm.seraph
+diff --git a/configs/blair_consolidate.bzl b/configs/blair_consolidate.bzl
+new file mode 100644
+index 000000000000..4c2a912e68d5
+--- /dev/null
++++ b/configs/blair_consolidate.bzl
+@@ -0,0 +1,43 @@
++# SPDX-License-Identifier: GPL-2.0-only
++#
++# blair (SM6375) consolidate (debug) configuration, derived from
++# bengal_consolidate.bzl plus the debug knobs of the 6.1 blair target config
++# (arch/arm64/configs/vendor/blair_consolidate.config in the Moto tree).
++#
++# The consolidate variant is merged on top of configs/blair_perf.bzl
++# (implicit_config_fragment), so only the debug delta belongs here.
++#
++# Dropped from the 6.1 file because the symbols do not exist in 6.12:
++#   CONFIG_CMA_DEBUG (removed from Kconfig; bengal uses CMA_DEBUGFS instead),
++#   CONFIG_TEST_USER_COPY (kernel selftest, gone in 6.12).
++
++blair_consolidate_config = {
++    # keep sorted
++    "CONFIG_ATOMIC64_SELFTEST": "m",
++    "CONFIG_BOOTPARAM_HUNG_TASK_PANIC": "n",
++    "CONFIG_CMA_DEBUGFS": "y",
++    "CONFIG_CORESIGHT_SOURCE_ETM4X": "m",
++    "CONFIG_DEBUG_PAGEALLOC": "y",
++    "CONFIG_DEBUG_PAGEALLOC_ENABLE_DEFAULT": "y",
++    "CONFIG_DEBUG_SPINLOCK": "y",
++    "CONFIG_DETECT_HUNG_TASK": "y",
++    "CONFIG_F2FS_CHECK_FS": "y",
++    "CONFIG_F2FS_FAULT_INJECTION": "y",
++    "CONFIG_LKDTM": "m",
++    "CONFIG_LOCK_TORTURE_TEST": "m",
++    "CONFIG_MHI_BUS_DEBUG": "y",
++    "CONFIG_MSM_GPI_DMA_DEBUG": "y",
++    "CONFIG_PAGE_OWNER": "y",
++    "CONFIG_QCOM_DYNAMIC_MEMORY_DUMP": "y",
++    "CONFIG_QTI_PMIC_GLINK_CLIENT_DEBUG": "y",
++    "CONFIG_RCU_TORTURE_TEST": "m",
++    "CONFIG_REGMAP_QTI_DEBUGFS_ALLOW_WRITE": "y",
++    "CONFIG_RUNTIME_TESTING_MENU": "y",
++    "CONFIG_SCHED_WALT": "m",
++    "CONFIG_SCHED_WALT_DEBUG": "m",
++    "CONFIG_SDHCI_MSM_DBG": "y",
++    "CONFIG_SLUB_DEBUG_ON": "y",
++    "CONFIG_TORTURE_TEST": "m",
++    "CONFIG_UFS_DBG": "y",
++    "CONFIG_USB_LINK_LAYER_TEST": "m",
++}
+diff --git a/configs/blair_perf.bzl b/configs/blair_perf.bzl
+new file mode 100644
+index 000000000000..c71cf4503d6c
+--- /dev/null
++++ b/configs/blair_perf.bzl
+@@ -0,0 +1,376 @@
++# SPDX-License-Identifier: GPL-2.0-only
++#
++# blair (SM6375, Motorola malmo/fogos) perf configuration, derived from
++# bengal_perf.bzl.  The bengal/khaje/scuba/qcm2290 SoC specific symbols are
++# replaced by the blair ones; everything else is the common Qualcomm
++# userspace plumbing that every LA target enables.
++#
++# Drivers that are ported and build today:
++#   CONFIG_SM_GCC_BLAIR, CONFIG_PINCTRL_BLAIR
++# Extra blair deltas taken from the 6.1 target config
++# (arch/arm64/configs/vendor/blair_GKI.config in the Moto tree): IPCC, RPMH,
++# RPMHPD, CLK_RPMH, COMMAND_DB, MEM_HOOKS, LLCC_PMU, SMSM, EDAC_KRYO_ARM64,
++# GIC_INTERRUPT_ROUTING, I3C_MASTER_MSM_GENI, QTI_HW_KEY_MANAGER_V1,
++# POWER_RESET_QCOM_REBOOT_REASON.
++#
++# Still missing in 6.12 (uncomment when the driver lands, adding an unknown
++# symbol here makes ddk_config fail):
++#   CONFIG_SM_DISPCC_BLAIR      dispcc-blair   (drivers/clk/qcom, blair-clk)
++#   CONFIG_SM_GPUCC_BLAIR       gpucc-blair    (drivers/clk/qcom, blair-clk)
++#   CONFIG_SM_DEBUGCC_BLAIR     debugcc-blair  (drivers/clk/qcom, blair-clk)
++#   CONFIG_INTERCONNECT_QCOM_BLAIR  qnoc-blair.ko (drivers/interconnect, blair-icc)
++#   CONFIG_PHY_QCOM_UFS_V4_BLAIR    phy-qcom-ufs-qmp-v4-blair.ko
++#                                   (drivers/phy/qualcomm)
++# None of these exist for blair in 6.1 either and must be found first:
++#   camcc-blair, videocc-blair, qpnp-power-on (INPUT_QPNP_POWER_ON),
++#   crypto-qti-common (QTI_CRYPTO_COMMON), lpass audiocc.
++# CONFIG_QCOM_MPM stays off like bengal: 6.12 qcom-mpm.c needs per-SoC data
++# and base-61 has drivers/irqchip/qcom-mpm-blair.c (not ported yet).
++#
++# Also dropped: CONFIG_RPMSG_QCOM_GLINK_DEBUG (bengal still carries it, but
++# the symbol does not exist in the 6.12 Kconfig tree).
++# CONFIG_INTERCONNECT_QCOM_RPM and CONFIG_INTERCONNECT_QCOM_QOS_RPM are kept
++# from bengal although 6.12 made them hidden symbols: they become effective
++# once the SoC interconnect driver selects them (INTERCONNECT_QCOM_BLAIR).
++
++blair_perf_config = {
++    # keep sorted
++    "CONFIG_ARCH_BLAIR": "y",
++    "CONFIG_ARM64_AMU_EXTN": "n",
++    "CONFIG_ARM_QCOM_CPUFREQ_HW": "m",
++    "CONFIG_ARM_QCOM_CPUFREQ_HW_DEBUG": "m",
++    "CONFIG_ARM_SMMU": "m",
++    "CONFIG_ARM_SMMU_DISABLE_BYPASS_BY_DEFAULT": "y",
++    "CONFIG_ARM_SMMU_PMU": "m",
++    "CONFIG_ARM_SMMU_QCOM": "m",
++    "CONFIG_ARM_SMMU_QCOM_DEBUG": "n",
++    "CONFIG_ARM_SMMU_SELFTEST": "n",
++    "CONFIG_CFG80211": "m",
++    "CONFIG_CFG80211_CERTIFICATION_ONUS": "n",
++    "CONFIG_CFG80211_CRDA_SUPPORT": "n",
++    "CONFIG_CFG80211_DEBUGFS": "n",
++    "CONFIG_CFG80211_DEFAULT_PS": "n",
++    "CONFIG_CFG80211_DEVELOPER_WARNINGS": "n",
++    "CONFIG_CFG80211_KUNIT_TEST": "n",
++    "CONFIG_CFG80211_REQUIRE_SIGNED_REGDB": "y",
++    "CONFIG_CFG80211_USE_KERNEL_REGDB_KEYS": "y",
++    "CONFIG_CFG80211_WEXT": "n",
++    "CONFIG_CHR_DEV_SG": "m",
++    "CONFIG_COMMON_CLK_QCOM": "m",
++    "CONFIG_CORESIGHT": "m",
++    "CONFIG_CORESIGHT_CSR": "m",
++    "CONFIG_CORESIGHT_CTI": "m",
++    "CONFIG_CORESIGHT_DUMMY": "m",
++    "CONFIG_CORESIGHT_LINKS_AND_SINKS": "m",
++    "CONFIG_CORESIGHT_LINK_AND_SINK_TMC": "m",
++    "CONFIG_CORESIGHT_QMI": "m",
++    "CONFIG_CORESIGHT_REMOTE_ETM": "m",
++    "CONFIG_CORESIGHT_STM": "m",
++    "CONFIG_CORESIGHT_TGU": "m",
++    "CONFIG_CORESIGHT_TPDA": "m",
++    "CONFIG_CORESIGHT_TPDM": "m",
++    "CONFIG_CORESIGHT_TRACE_NOC": "m",
++    "CONFIG_CPU_FREQ_GOV_ONDEMAND": "m",
++    "CONFIG_CPU_FREQ_GOV_USERSPACE": "m",
++    "CONFIG_CPU_IDLE_GOV_QCOM_LPM": "m",
++    "CONFIG_CRYPTO_DEV_QCOM_RNG": "m",
++    "CONFIG_DEVFREQ_GOV_QCOM_ADRENO_RO": "m",
++    "CONFIG_DEVFREQ_GOV_QCOM_ADRENO_TZ": "m",
++    "CONFIG_DEVFREQ_GOV_QCOM_GPUBW_MON": "m",
++    "CONFIG_DRM_DISPLAY_DP_HELPER": "y",
++    "CONFIG_DRM_DISPLAY_HELPER": "m",
++    "CONFIG_DRM_MSM_HELPER": "m",
++    "CONFIG_EDAC_KRYO_ARM64": "m",
++    "CONFIG_FTRACE_STARTUP_TEST": "n",
++    "CONFIG_GIC_INTERRUPT_ROUTING": "m",
++    "CONFIG_HWSPINLOCK_QCOM": "m",
++    "CONFIG_I2C_MSM_GENI": "m",
++    "CONFIG_I3C_MASTER_MSM_GENI": "m",
++    "CONFIG_IIO": "y",
++    "CONFIG_INPUT_PM8941_PWRKEY": "m",
++    "CONFIG_INTERCONNECT_CLK": "m",
++    "CONFIG_INTERCONNECT_QCOM_DEBUG": "m",
++    "CONFIG_INTERCONNECT_QCOM_QOS_RPM": "m",
++    "CONFIG_INTERCONNECT_QCOM_RPM": "m",
++    "CONFIG_IOMMU_IO_PGTABLE_FAST": "y",
++    "CONFIG_IPC_LOGGING": "m",
++    "CONFIG_IPC_LOGGING_CDEV": "n",
++    "CONFIG_IPC_LOG_MINIDUMP_BUFFERS": "16",
++    "CONFIG_LEDS_AW2016": "m",
++    "CONFIG_LEDS_QCOM_FLASH": "m",
++    "CONFIG_LEDS_QCOM_LPG": "m",
++    "CONFIG_LEDS_QPNP_VIBRATOR_LDO": "m",
++    "CONFIG_LOG_CPU_MAX_BUF_SHIFT": "17",
++    "CONFIG_MAC80211_DEBUG_MENU": "n",
++    "CONFIG_MAC80211_HWSIM": "n",
++    "CONFIG_MAC80211_KUNIT_TEST": "n",
++    "CONFIG_MAC80211_LEDS": "n",
++    "CONFIG_MAC80211_MESH": "n",
++    "CONFIG_MAC80211_MESSAGE_TRACING": "n",
++    "CONFIG_MAC80211_RC_DEFAULT": "\"\"",
++    "CONFIG_MAC80211_RC_MINSTREL": "n",
++    "CONFIG_MEM_SHARE_QMI_SERVICE": "m",
++    "CONFIG_MFD_I2C_PMIC": "m",
++    "CONFIG_MFD_QCOM_PM8008": "m",
++    "CONFIG_MFD_SPMI_PMIC": "m",
++    "CONFIG_MHI_BUS": "m",
++    "CONFIG_MHI_BUS_MISC": "y",
++    "CONFIG_MINIDUMP_MAX_ENTRIES": "200",
++    "CONFIG_MMC_CQHCI": "m",
++    "CONFIG_MMC_CRYPTO_QTI": "m",
++    "CONFIG_MMC_SDHCI_MSM": "m",
++    "CONFIG_MODULE_SIG_ALL": "n",
++    "CONFIG_MPM_LEGACY": "m",
++    "CONFIG_MSM_BOOT_STATS": "m",
++    "CONFIG_MSM_GPI_DMA": "m",
++    "CONFIG_MSM_HSUSB_PHY": "m",
++    "CONFIG_MSM_PERFORMANCE": "m",
++    "CONFIG_MSM_QMP": "m",
++    "CONFIG_MSM_QUSB_PHY": "m",
++    "CONFIG_MSM_RDBG": "m",
++    "CONFIG_MSM_RPM_SMD": "m",
++    "CONFIG_MSM_SEB": "m",
++    "CONFIG_MSM_SEB_RPMSG": "m",
++    "CONFIG_MSM_SYSSTATS": "m",
++    "CONFIG_MSM_SYSSTATS_STUB_NONEXPORTED_SYMBOLS": "y",
++    "CONFIG_NITRO_ENCLAVES": "n",
++    "CONFIG_NL80211_TESTMODE": "y",
++    "CONFIG_NOP_USB_XCEIV": "m",
++    "CONFIG_NVMEM_QCOM_QFPROM": "m",
++    "CONFIG_NVMEM_SPMI_SDAM": "m",
++    "CONFIG_NVMEM_SYSFS": "n",
++    "CONFIG_PDR_INDICATION_NOTIF_TIMEOUT": "9000",
++    "CONFIG_PHY_QCOM_EUSB2_REPEATER": "m",
++    "CONFIG_PHY_QCOM_M31_EUSB2": "m",
++    "CONFIG_PHY_QCOM_QMP_COMBO": "m",
++    "CONFIG_PHY_QCOM_UFS": "m",
++    "CONFIG_PHY_QCOM_UFS_QRBTC_SDM845": "m",
++    "CONFIG_PHY_QCOM_UFS_V3": "m",
++    "CONFIG_PINCTRL_BLAIR": "m",
++    "CONFIG_PINCTRL_MSM": "m",
++    "CONFIG_PINCTRL_QCOM_SPMI_PMIC": "m",
++    "CONFIG_PLFXLC": "n",
++    "CONFIG_POWER_RESET_QCOM": "m",
++    "CONFIG_POWER_RESET_QCOM_DOWNLOAD_MODE": "m",
++    "CONFIG_POWER_RESET_QCOM_DOWNLOAD_MODE_DEFAULT": "y",
++    "CONFIG_POWER_RESET_QCOM_PON": "m",
++    "CONFIG_POWER_RESET_QCOM_REBOOT_REASON": "m",
++    "CONFIG_QCE_OPTIMIZED_BAM": "y",
++    "CONFIG_QCOM_APCS_IPC": "m",
++    "CONFIG_QCOM_BAM_DMA": "m",
++    "CONFIG_QCOM_BWMON": "m",
++    "CONFIG_QCOM_CDSP_RM": "m",
++    "CONFIG_QCOM_CLK_RPMH": "m",
++    "CONFIG_QCOM_CLK_SMD_RPM": "m",
++    "CONFIG_QCOM_COMMAND_DB": "m",
++    "CONFIG_QCOM_CPUCP": "m",
++    "CONFIG_QCOM_CPU_VENDOR_HOOKS": "m",
++    "CONFIG_QCOM_CX_IPEAK": "m",
++    "CONFIG_QCOM_DCC_V2": "m",
++    "CONFIG_QCOM_DCVS": "m",
++    "CONFIG_QCOM_DEBUG_SYMBOL": "m",
++    "CONFIG_QCOM_DMABUF_HEAPS": "m",
++    "CONFIG_QCOM_DMABUF_HEAPS_CARVEOUT": "y",
++    "CONFIG_QCOM_DMABUF_HEAPS_CMA": "y",
++    "CONFIG_QCOM_DMABUF_HEAPS_DEFERRED_FREE": "m",
++    "CONFIG_QCOM_DMABUF_HEAPS_PAGE_POOL_REFILL": "y",
++    "CONFIG_QCOM_DMABUF_HEAPS_SYSTEM": "y",
++    "CONFIG_QCOM_DMABUF_HEAPS_SYSTEM_MOVABLE": "n",
++    "CONFIG_QCOM_DMABUF_HEAPS_SYSTEM_SECURE": "y",
++    "CONFIG_QCOM_DMABUF_HEAPS_SYSTEM_UNCACHED": "y",
++    "CONFIG_QCOM_DMABUF_HEAPS_TVM_CARVEOUT": "n",
++    "CONFIG_QCOM_DMABUF_HEAPS_UBWCP": "n",
++    "CONFIG_QCOM_DYNAMIC_RAMOOPS": "m",
++    "CONFIG_QCOM_DYN_MINIDUMP_STACK": "y",
++    "CONFIG_QCOM_EUD": "m",
++    "CONFIG_QCOM_FDCVS": "m",
++    "CONFIG_QCOM_FORCE_WDOG_BITE_ON_PANIC": "y",
++    "CONFIG_QCOM_FSA4480_I2C": "m",
++    "CONFIG_QCOM_GDSC_REGULATOR": "m",
++    "CONFIG_QCOM_GLINK": "m",
++    "CONFIG_QCOM_GLINK_PKT": "m",
++    "CONFIG_QCOM_HUNG_TASK_ENH": "m",
++    "CONFIG_QCOM_INLINE_CRYPTO_ENGINE": "m",
++    "CONFIG_QCOM_IOMMU_DEBUG": "m",
++    "CONFIG_QCOM_IOMMU_UTIL": "m",
++    "CONFIG_QCOM_IPA": "n",
++    "CONFIG_QCOM_IPCC": "m",
++    "CONFIG_QCOM_IRQ_STAT": "y",
++    "CONFIG_QCOM_LAZY_MAPPING": "m",
++    "CONFIG_QCOM_LLCC_PMU": "m",
++    "CONFIG_QCOM_LOGBUF_BOOTLOG": "m",
++    "CONFIG_QCOM_LOGBUF_VENDOR_HOOKS": "m",
++    "CONFIG_QCOM_MDT_LOADER": "m",
++    "CONFIG_QCOM_MEMLAT": "m",
++    "CONFIG_QCOM_MEMORY_DUMP_V2": "m",
++    "CONFIG_QCOM_MEM_BUF": "m",
++    "CONFIG_QCOM_MEM_BUF_DEV": "m",
++    "CONFIG_QCOM_MEM_HOOKS": "m",
++    "CONFIG_QCOM_MEM_OFFLINE": "m",
++    "CONFIG_QCOM_MEM_OFFLINE_ZONE_BALANCING": "n",
++    "CONFIG_QCOM_MINIDUMP": "m",
++    "CONFIG_QCOM_MINIDUMP_CLK": "y",
++    "CONFIG_QCOM_MINIDUMP_FTRACE": "y",
++    "CONFIG_QCOM_MINIDUMP_PANIC_CPUFREQ_INFO": "y",
++    "CONFIG_QCOM_MINIDUMP_PANIC_CPU_CONTEXT": "y",
++    "CONFIG_QCOM_MINIDUMP_PANIC_DUMP": "y",
++    "CONFIG_QCOM_MINIDUMP_PANIC_KTASK_STACK": "y",
++    "CONFIG_QCOM_MINIDUMP_PANIC_MEMORY_INFO": "y",
++    "CONFIG_QCOM_MINIDUMP_PSTORE": "y",
++    "CONFIG_QCOM_MPM": "n",
++    "CONFIG_QCOM_PANEL_EVENT_NOTIFIER": "m",
++    "CONFIG_QCOM_PANIC_ON_NOTIF_TIMEOUT": "y",
++    "CONFIG_QCOM_PANIC_ON_PDR_NOTIF_TIMEOUT": "y",
++    "CONFIG_QCOM_PBS": "m",
++    "CONFIG_QCOM_PDR_HELPERS": "m",
++    "CONFIG_QCOM_PDR_MSG": "m",
++    "CONFIG_QCOM_PD_MAPPER": "m",
++    "CONFIG_QCOM_PIL_INFO": "m",
++    "CONFIG_QCOM_PMIC_ECID": "m",
++    "CONFIG_QCOM_PMU_LIB": "m",
++    "CONFIG_QCOM_POWER_SUPPLY": "y",
++    "CONFIG_QCOM_Q6V5_ADSP": "n",
++    "CONFIG_QCOM_Q6V5_COMMON": "m",
++    "CONFIG_QCOM_Q6V5_MSS": "n",
++    "CONFIG_QCOM_Q6V5_PAS": "m",
++    "CONFIG_QCOM_Q6V5_WCSS": "n",
++    "CONFIG_QCOM_QFPROM_SYS": "m",
++    "CONFIG_QCOM_QMI_HELPERS": "m",
++    "CONFIG_QCOM_RAMDUMP": "m",
++    "CONFIG_QCOM_RPMH": "m",
++    "CONFIG_QCOM_RPMHPD": "m",
++    "CONFIG_QCOM_RPROC_COMMON": "m",
++    "CONFIG_QCOM_RUN_QUEUE_STATS": "m",
++    "CONFIG_QCOM_SCM": "m",
++    "CONFIG_QCOM_SECURE_BUFFER": "m",
++    "CONFIG_QCOM_SHOW_RESUME_IRQ": "m",
++    "CONFIG_QCOM_SI_CORE": "m",
++    "CONFIG_QCOM_SI_CORE_WQ": "y",
++    "CONFIG_QCOM_SMEM": "m",
++    "CONFIG_QCOM_SMP2P": "m",
++    "CONFIG_QCOM_SMP2P_SLEEPSTATE": "m",
++    "CONFIG_QCOM_SMSM": "m",
++    "CONFIG_QCOM_SOCINFO": "m",
++    "CONFIG_QCOM_SOC_WATCHDOG": "m",
++    "CONFIG_QCOM_SPMI_ADC5": "m",
++    "CONFIG_QCOM_SPMI_ADC_TM5": "m",
++    "CONFIG_QCOM_SPMI_TEMP_ALARM": "m",
++    "CONFIG_QCOM_SPSS": "m",
++    "CONFIG_QCOM_STATS": "m",
++    "CONFIG_QCOM_SYSMON": "m",
++    "CONFIG_QCOM_TSENS": "m",
++    "CONFIG_QCOM_TZMEM": "m",
++    "CONFIG_QCOM_TZMEM_MODE_SHMBRIDGE": "y",
++    "CONFIG_QCOM_VADC_COMMON": "m",
++    "CONFIG_QCOM_VA_MINIDUMP": "m",
++    "CONFIG_QCOM_WATCHDOG_BARK_TIME": "11000",
++    "CONFIG_QCOM_WATCHDOG_IPI_PING": "y",
++    "CONFIG_QCOM_WATCHDOG_PET_TIME": "9360",
++    "CONFIG_QCOM_WATCHDOG_USERSPACE_PET": "n",
++    "CONFIG_QCOM_WATCHDOG_WAKEUP_ENABLE": "y",
++    "CONFIG_QCOM_WCNSS_PIL": "n",
++    "CONFIG_QCOM_WDOG_BITE_EARLY_PANIC": "n",
++    "CONFIG_QCOM_WDT_CORE": "m",
++    "CONFIG_QPNP_QG": "m",
++    "CONFIG_QPNP_SMB5": "m",
++    "CONFIG_QPNP_SMBLITE": "m",
++    "CONFIG_QPNP_USB_PDPHY": "m",
++    "CONFIG_QRTR": "m",
++    "CONFIG_QRTR_SMD": "m",
++    "CONFIG_QSEECOM_PROXY": "m",
++    "CONFIG_QTI_ALTMODE_GLINK": "m",
++    "CONFIG_QTI_BATTERY_CHARGER": "m",
++    "CONFIG_QTI_BATTERY_GLINK_DEBUG": "m",
++    "CONFIG_QTI_BCL_PMIC5": "m",
++    "CONFIG_QTI_BCL_SOC_DRIVER": "m",
++    "CONFIG_QTI_CHARGER_ULOG_GLINK": "m",
++    "CONFIG_QTI_CPUCP_LOG": "m",
++    "CONFIG_QTI_CPUFREQ_CDEV": "m",
++    "CONFIG_QTI_CPU_HOTPLUG_COOLING_DEVICE": "m",
++    "CONFIG_QTI_CPU_PAUSE_COOLING_DEVICE": "m",
++    "CONFIG_QTI_CX_IPEAK_COOLING_DEVICE": "m",
++    "CONFIG_QTI_HW_KEY_MANAGER_V1": "m",
++    "CONFIG_QTI_IOMMU_SUPPORT": "m",
++    "CONFIG_QTI_LMH_CPU_VDD_COOLING_DEVICE": "m",
++    "CONFIG_QTI_PMIC_GLINK": "m",
++    "CONFIG_QTI_PMIC_GLINK_DEBUG": "m",
++    "CONFIG_QTI_QMI_COOLING_DEVICE": "m",
++    "CONFIG_QTI_RPM_SMD_COOLING_DEVICE": "m",
++    "CONFIG_QTI_RPM_STATS_LOG": "m",
++    "CONFIG_QTI_THERMAL_LIMITS_DCVS": "m",
++    "CONFIG_QTI_USERSPACE_CDEV": "m",
++    "CONFIG_R8712U": "n",
++    "CONFIG_REBOOT_MODE": "m",
++    "CONFIG_REGMAP_QTI_DEBUGFS": "m",
++    "CONFIG_REGULATOR_COOLING_DEVICE": "m",
++    "CONFIG_REGULATOR_DEBUG_CONTROL": "m",
++    "CONFIG_REGULATOR_PROXY_CONSUMER": "m",
++    "CONFIG_REGULATOR_QCOM_PM8008": "m",
++    "CONFIG_REGULATOR_QPNP_LCDB": "m",
++    "CONFIG_REGULATOR_REFGEN": "m",
++    "CONFIG_REGULATOR_RPM_SMD": "m",
++    "CONFIG_REGULATOR_STUB": "m",
++    "CONFIG_RPMSG_QCOM_GLINK": "m",
++    "CONFIG_RPMSG_QCOM_GLINK_RPM": "m",
++    "CONFIG_RPMSG_QCOM_GLINK_SMEM": "m",
++    "CONFIG_RPMSG_QCOM_GLINK_SPSS": "m",
++    "CONFIG_RPMSG_QCOM_SMD": "m",
++    "CONFIG_RPROC_SYSMON_NOTIF_TIMEOUT": "20000",
++    "CONFIG_RTC_DRV_PM8XXX": "m",
++    "CONFIG_RTL8723BS": "n",
++    "CONFIG_SCHED_WALT": "m",
++    "CONFIG_SCHED_WALT_DEBUG": "n",
++    "CONFIG_SCHED_WALT_STATS": "n",
++    "CONFIG_SCSI_UFS_CRYPTO_QTI": "m",
++    "CONFIG_SCSI_UFS_QCOM": "m",
++    "CONFIG_SERIAL_MSM_GENI": "m",
++    "CONFIG_SERIO_SERPORT": "n",
++    "CONFIG_SLIMBUS": "m",
++    "CONFIG_SLIM_QCOM_NGD_CTRL": "m",
++    "CONFIG_SMB1355_SLAVE_CHARGER": "m",
++    "CONFIG_SMB1398_CHARGER": "m",
++    "CONFIG_SM_GCC_BLAIR": "m",
++    "CONFIG_SND_USB_AUDIO_QMI": "m",
++    "CONFIG_SPI_MSM_GENI": "m",
++    "CONFIG_SPMI_MSM_PMIC_ARB": "m",
++    "CONFIG_SPMI_PMIC_CLKDIV": "m",
++    "CONFIG_SPS": "m",
++    "CONFIG_SPS_SUPPORT_NDP_BAM": "y",
++    "CONFIG_STM": "m",
++    "CONFIG_STM_PROTO_BASIC": "m",
++    "CONFIG_STM_PROTO_OST": "m",
++    "CONFIG_STM_SOURCE_CONSOLE": "m",
++    "CONFIG_STM_SOURCE_FTRACE": "m",
++    "CONFIG_THERMAL_TSENS_LEGACY": "m",
++    "CONFIG_UCSI_QTI_GLINK": "m",
++    "CONFIG_UIO_MSM_SHAREDMEM": "m",
++    "CONFIG_UNMAP_KERNEL_AT_EL0": "n",
++    "CONFIG_USB_CONFIGFS_F_CCID": "m",
++    "CONFIG_USB_CONFIGFS_F_CDEV": "m",
++    "CONFIG_USB_CONFIGFS_F_GSI": "m",
++    "CONFIG_USB_CONFIGFS_F_QDSS": "m",
++    "CONFIG_USB_DWC3_MSM": "m",
++    "CONFIG_USB_DWC3_OF_SIMPLE": "n",
++    "CONFIG_USB_EHSET_TEST_FIXTURE": "m",
++    "CONFIG_USB_F_CCID": "m",
++    "CONFIG_USB_F_CDEV": "m",
++    "CONFIG_USB_F_FS_IPC_LOGGING": "m",
++    "CONFIG_USB_F_GSI": "m",
++    "CONFIG_USB_F_QDSS": "m",
++    "CONFIG_USB_MSM_SSPHY_QMP": "m",
++    "CONFIG_USB_PD": "y",
++    "CONFIG_USB_PD_POLICY": "m",
++    "CONFIG_USB_QCOM_EMU_PHY": "m",
++    "CONFIG_VIDEO_QCOM_VENUS": "n",
++    "CONFIG_VIRT_WIFI": "n",
++    "CONFIG_VT6655": "n",
++    "CONFIG_VT6656": "n",
++    "CONFIG_WFX": "n",
++    "CONFIG_WILC1000_SDIO": "n",
++    "CONFIG_WILC1000_SPI": "n",
++    "CONFIG_ZRAM": "m",
++    "CONFIG_ZRAM_BACKEND_ZSTD": "n",
++    "CONFIG_ZRAM_MULTI_COMP": "n",
++    "CONFIG_ZRAM_WRITEBACK": "n",
++    "CONFIG_ZSMALLOC": "m",
++}
+diff --git a/kleaf-scripts/targets/blair.bzl b/kleaf-scripts/targets/blair.bzl
+new file mode 100644
+index 000000000000..7e5894d7fb39
+--- /dev/null
++++ b/kleaf-scripts/targets/blair.bzl
+@@ -0,0 +1,82 @@
++# SPDX-License-Identifier: GPL-2.0-only
++#
++# blair (SM6375, Motorola malmo/fogos) kleaf target, copied from bengal.bzl.
++#
++# The earlyconsole address is the one of qupv3_se9_2uart on blair:
++#   holi-qupv3.dtsi: qupv3_se9_2uart: qcom,qup_uart@4c8c000
++# and it matches the 6.1 target (blair.bzl in the Moto tree used
++# earlycon_addr = "qcom_geni,0x4c8c000").  Same UART as malabar, which is the
++# other SM6375-family target in this tree.
++
++load("//build/kernel/kleaf:kernel.bzl", "kernel_abi", "kernel_module_group")
++load(":configs/blair_consolidate.bzl", "blair_consolidate_config")
++load(":configs/blair_perf.bzl", "blair_perf_config")
++load(":kleaf-scripts/android_build.bzl", "define_typical_android_build")
++load(":kleaf-scripts/image_opts.bzl", "boot_image_opts")
++load(":kleaf-scripts/vm_build.bzl", "define_typical_vm_build")
++load(":target_variants.bzl", "la_variants")
++
++target_name = "blair"
++
++def define_blair():
++    for variant in la_variants:
++        board_kernel_cmdline_extras = []
++        board_bootconfig_extras = []
++        kernel_vendor_cmdline_extras = ["bootconfig"]
++
++        if variant == "consolidate":
++            board_bootconfig_extras += ["androidboot.serialconsole=1"]
++            board_kernel_cmdline_extras += [
++                # do not sort
++                "console=ttyMSM0,115200n8",
++                "qcom_geni_serial.con_enabled=1",
++                "earlycon=qcom_geni,0x4c8c000",
++                "ufshcd_core.uic_cmd_timeout=2000",
++            ]
++            kernel_vendor_cmdline_extras += [
++                # do not sort
++                "console=ttyMSM0,115200n8",
++                "qcom_geni_serial.con_enabled=1",
++                "earlycon=qcom_geni,0x4c8c000",
++            ]
++
++            consolidate_build_img_opts = boot_image_opts(
++                earlycon_addr = "qcom_geni,0x4c8c000",
++                kernel_vendor_cmdline_extras = kernel_vendor_cmdline_extras,
++                board_kernel_cmdline_extras = board_kernel_cmdline_extras,
++                board_bootconfig_extras = board_bootconfig_extras,
++            )
++
++        else:
++            board_kernel_cmdline_extras += ["nosoftlockup console=ttynull qcom_geni_serial.con_enabled=0"]
++            kernel_vendor_cmdline_extras += ["nosoftlockup console=ttynull qcom_geni_serial.con_enabled=0"]
++            board_bootconfig_extras += ["androidboot.serialconsole=0"]
++
++            perf_build_img_opts = boot_image_opts(
++                earlycon_addr = "qcom_geni,0x4c8c000",
++                kernel_vendor_cmdline_extras = kernel_vendor_cmdline_extras,
++                board_kernel_cmdline_extras = board_kernel_cmdline_extras,
++                board_bootconfig_extras = board_bootconfig_extras,
++            )
++
++    define_typical_android_build(
++        name = "blair",
++        consolidate_config = blair_consolidate_config,
++        perf_config = blair_perf_config,
++        consolidate_build_img_opts = consolidate_build_img_opts,
++        perf_build_img_opts = perf_build_img_opts,
++        consolidate_kwargs = {
++            "config_path": "configs/blair_consolidate.bzl",
++        },
++        perf_kwargs = {
++            "config_path": "configs/blair_perf.bzl",
++        },
++    )
++
++    kernel_abi(
++        name = "blair_perf_abi",
++        kernel_build = "//common:kernel_aarch64",
++        kernel_modules = [
++            ":blair_perf_all_modules",
++        ],
++    )
+diff --git a/kleaf-scripts/techpack_modules.bzl b/kleaf-scripts/techpack_modules.bzl
+index 157c2dbe5d91..7069d7eaa50f 100755
+--- a/kleaf-scripts/techpack_modules.bzl
++++ b/kleaf-scripts/techpack_modules.bzl
+@@ -3,6 +3,15 @@ load("@rules_pkg//pkg:install.bzl", "pkg_install")
+ load("@rules_pkg//pkg:mappings.bzl", "pkg_files", "strip_prefix")
+ 
+ def define_techpack_modules(target, msm_target, variant):
++    if msm_target == "blair":
++        # blair (SM6375) has no techpack targets yet: the sm8850 modules repo
++        # (SOC_MODULES_REPO_PATH) only defines <target>_* rules for the
++        # sm8850 family, and the 6.1 blair build got camera/display/video/
++        # audio from the sm6375 modules repo.  Return an empty list until
++        # those rules exist; the caller only extends its dist_data with it,
++        # so no rule is created and the dist stays coherent.
++        return []
++
+     techpack_targets = [
+         "//{}/qcom/opensource/fingerprint:{}_qbt_handler".format(SOC_MODULES_REPO_PATH, target),
+         "//{}/qcom/opensource/bt-kernel:{}_btpower".format(SOC_MODULES_REPO_PATH, target),
+diff --git a/target_variants.bzl b/target_variants.bzl
+index 515fb1117889..d7be0fc43ac2 100644
+--- a/target_variants.bzl
++++ b/target_variants.bzl
+@@ -5,6 +5,7 @@ targets = [
+     #"gen3auto",
+     "autogvm",
+     "bengal",
++    "blair",
+     "glymur",
+     "hamoa",
+     "hamoa_la",

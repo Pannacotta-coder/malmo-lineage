@@ -1,0 +1,82 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: samw662 <samw662@users.noreply.github.com>
+Date: Sat, 5 Dec 2026 16:04:33 -0600
+Subject: [PATCH 14/27] kleaf: route blair devicetrees to the blair-devicetrees
+ package
+
+---
+ kleaf-scripts/blair_dtbs.bzl            | 24 ++++++++++++++++++++++++
+ kleaf-scripts/msm_kernel_extensions.bzl |  9 +++++++++
+ 2 files changed, 33 insertions(+)
+ create mode 100644 kleaf-scripts/blair_dtbs.bzl
+
+diff --git a/kleaf-scripts/blair_dtbs.bzl b/kleaf-scripts/blair_dtbs.bzl
+new file mode 100644
+index 000000000000..a945450723ad
+--- /dev/null
++++ b/kleaf-scripts/blair_dtbs.bzl
+@@ -0,0 +1,24 @@
++# Device tree lists for blair (SM6375).  The SoC tree pulls its devicetrees
++# from //vendor/qcom/sm8850-devicetrees, which has no blair support; blair
++# boards are built from their own package.  Keep in sync with
++# qcom/platform_map.bzl in blair-devicetrees.
++
++BLAIR_DTSTREE = "//vendor/qcom/blair-devicetrees:msm_dt"
++
++_blair_dtbs = [
++    "blair-moto-base.dtb",
++]
++
++_blair_dtbos = []
++
++def is_blair_target(target):
++    return target.startswith("blair")
++
++def get_blair_dtb_list(_target):
++    return list(_blair_dtbs)
++
++def get_blair_dtbo_list(_target):
++    return list(_blair_dtbos)
++
++def get_blair_custom_dtbo_img_list(_target):
++    return []
+diff --git a/kleaf-scripts/msm_kernel_extensions.bzl b/kleaf-scripts/msm_kernel_extensions.bzl
+index e5983ccd7fdb..334061285107 100644
+--- a/kleaf-scripts/msm_kernel_extensions.bzl
++++ b/kleaf-scripts/msm_kernel_extensions.bzl
+@@ -1,4 +1,5 @@
+ load("@bazel_skylib//rules:common_settings.bzl", "bool_flag")
++load(":kleaf-scripts/blair_dtbs.bzl", "BLAIR_DTSTREE", "get_blair_custom_dtbo_img_list", "get_blair_dtb_list", "get_blair_dtbo_list", "is_blair_target")
+ load(":kleaf-scripts/cliffs_dtbs.bzl", "CLIFFS_DTSTREE", "get_cliffs_custom_dtbo_img_list", "get_cliffs_dtb_list", "get_cliffs_dtbo_list", "is_cliffs_target")
+ load("//vendor/qcom/sm8850-devicetrees:qcom/platform_map.bzl", _get_custom_dtbo_img_list = "get_custom_dtbo_img_list", _get_dtb_list = "get_dtb_list", _get_dtbo_list = "get_dtbo_list")
+ 
+@@ -31,21 +32,29 @@ def get_build_config_fragments(target):
+ def get_dtb_list(target):
+     if is_cliffs_target(target):
+         return get_cliffs_dtb_list(target)
++    if is_blair_target(target):
++        return get_blair_dtb_list(target)
+     return _get_dtb_list(target)
+ 
+ def get_dtbo_list(target):
+     if is_cliffs_target(target):
+         return get_cliffs_dtbo_list(target)
++    if is_blair_target(target):
++        return get_blair_dtbo_list(target)
+     return _get_dtbo_list(target)
+ 
+ def get_custom_dtbo_img_list(target):
+     if is_cliffs_target(target):
+         return get_cliffs_custom_dtbo_img_list(target)
++    if is_blair_target(target):
++        return get_blair_custom_dtbo_img_list(target)
+     return _get_custom_dtbo_img_list(target)
+ 
+ def get_dtstree(target):
+     if is_cliffs_target(target):
+         return CLIFFS_DTSTREE
++    if is_blair_target(target):
++        return BLAIR_DTSTREE
+     return "//vendor/qcom/sm8850-devicetrees:msm_dt"
+ 
+ def get_vendor_ramdisk_binaries(target, flavor = None):

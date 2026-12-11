@@ -1,0 +1,46 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Pannacotta <cesarca0312@gmail.com>
+Date: Sat, 5 Dec 2026 15:25:14 -0600
+Subject: [PATCH 04/27] soc: qcom: socinfo: add blair (SM6375) soc ids
+
+Port the blair entries from the Motorola 6.1 socinfo table: 507 (BLAIR),
+565 (BLAIRP) and 578 (BLAIR-LITE). QCOM_ID_BLAIRP and QCOM_ID_BLAIR_LITE
+do not exist upstream yet, so add them to the qcom,ids binding. The
+existing 507 entry mapped to the SoC name SM6375; name it BLAIR to match
+the 6.1 BSP and the userspace expectations for malmo.
+---
+ drivers/soc/qcom/socinfo.c         | 4 +++-
+ include/dt-bindings/arm/qcom,ids.h | 2 ++
+ 2 files changed, 5 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/soc/qcom/socinfo.c b/drivers/soc/qcom/socinfo.c
+index eeff4315238d..5e6559bce656 100644
+--- a/drivers/soc/qcom/socinfo.c
++++ b/drivers/soc/qcom/socinfo.c
+@@ -659,7 +659,9 @@ static const struct soc_id soc_id[] = {
+ 	{ qcom_board_id(IPQ5000) },
+ 	{ qcom_board_id(IPQ0509) },
+ 	{ qcom_board_id(IPQ0518) },
+-	{ qcom_board_id(SM6375) },
++	{ qcom_board_id_named(SM6375, "BLAIR") },
++	{ qcom_board_id(BLAIRP) },
++	{ qcom_board_id_named(BLAIR_LITE, "BLAIR-LITE") },
+ 	{ qcom_board_id(IPQ9514) },
+ 	{ qcom_board_id(IPQ9550) },
+ 	{ qcom_board_id(IPQ9554) },
+diff --git a/include/dt-bindings/arm/qcom,ids.h b/include/dt-bindings/arm/qcom,ids.h
+index 21c9be13f2da..14cc31d8fa05 100644
+--- a/include/dt-bindings/arm/qcom,ids.h
++++ b/include/dt-bindings/arm/qcom,ids.h
+@@ -277,9 +277,11 @@
+ #define QCOM_ID_SM8650			557
+ #define QCOM_ID_KHAJEP			561
+ #define QCOM_ID_KHAJEQ			562
++#define QCOM_ID_BLAIRP			565
+ #define QCOM_ID_RAVELIN			568
+ #define QCOM_ID_QCS5430			575
+ #define QCOM_ID_QCM5430			576
++#define QCOM_ID_BLAIR_LITE		578
+ #define QCOM_ID_KHAJEG			585
+ #define QCOM_ID_KHAJEIOT		586
+ #define QCOM_ID_QDU1010			587

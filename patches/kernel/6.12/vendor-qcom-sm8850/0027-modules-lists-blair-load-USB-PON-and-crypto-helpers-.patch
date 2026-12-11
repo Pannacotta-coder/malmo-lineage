@@ -1,0 +1,51 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Pannacotta <cesarca0312@gmail.com>
+Date: Thu, 10 Dec 2026 20:47:36 -0600
+Subject: [PATCH 27/27] modules-lists: blair: load USB, PON and crypto helpers
+ in the first stage
+
+dwc3-msm and its PHYs give adb in the first stage while vendor_dlkm is
+still being brought up (mirrors the stock malmo vendor_ramdisk);
+qcom-pon and pm8941-pwrkey handle the power and volume keys.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ modules-lists/modules.list.msm.blair | 18 ++++++++++++++++++
+ 1 file changed, 18 insertions(+)
+
+diff --git a/modules-lists/modules.list.msm.blair b/modules-lists/modules.list.msm.blair
+index 2a5d09bd7af8..99900fb7b07c 100644
+--- a/modules-lists/modules.list.msm.blair
++++ b/modules-lists/modules.list.msm.blair
+@@ -86,6 +86,10 @@ mem_buf.ko
+ mem_buf_dev.ko
+ msm_dma_iommu_mapping.ko
+ qcom_dma_heaps.ko
++hwkm.ko
++qcom_llcc_pmu.ko
++qti_pmic_glink.ko
++reboot-mode.ko
+ ufshcd-crypto-qti.ko
+ qcom_ice.ko
+ ufs-qcom.ko
+@@ -93,6 +97,20 @@ phy-qcom-ufs-qmp-v3-660.ko
+ phy-qcom-ufs-qrbtc-sdm845.ko
+ phy-qcom-ufs.ko
+ phy-qcom-ufs-qmp-v4-blair.ko
++# USB (adb in first stage, needed to debug bring-up while vendor_dlkm is
++# still the 6.1 one).  Mirrors the stock malmo vendor_ramdisk.
++phy-generic.ko
++phy-msm-snps-hs.ko
++phy-msm-ssusb-qmp.ko
++repeater.ko
++redriver.ko
++wcd_usbss_i2c.ko
++ucsi_qti_glink.ko
++eud.ko
++dwc3-msm.ko
++# 6.12 PON: power key / volume down (blair-malmo-overlay.dts).
++qcom-pon.ko
++pm8941-pwrkey.ko
+ sg.ko
+ gh_arm_drv.ko
+ gh_dbl.ko

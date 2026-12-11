@@ -1,0 +1,76 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Pannacotta <cesarca0312@gmail.com>
+Date: Sat, 5 Dec 2026 15:25:16 -0600
+Subject: [PATCH 06/27] remoteproc: qcom_q6v5_pas: add blair (SM6375) PAS
+ resources
+
+Port the blair ADSP, CDSP and modem adsp_data from the Motorola 6.1 BSP
+and wire up the qcom,blair-{adsp,cdsp,modem}-pas compatibles.
+
+The 6.1 data uses fields that no longer exist in 6.12 (has_aggre2_clk,
+qmp_name, free_after_auth_reset), so those are dropped; the rest of the
+resource data is identical to the BSP.
+
+There is no blair WPSS resource in the 6.1 BSP, so no blair-wpss-pas
+compatible is added.
+---
+ drivers/remoteproc/qcom_q6v5_pas.c | 39 ++++++++++++++++++++++++++++++
+ 1 file changed, 39 insertions(+)
+
+diff --git a/drivers/remoteproc/qcom_q6v5_pas.c b/drivers/remoteproc/qcom_q6v5_pas.c
+index b47b3acf58f2..72780e5e03bf 100644
+--- a/drivers/remoteproc/qcom_q6v5_pas.c
++++ b/drivers/remoteproc/qcom_q6v5_pas.c
+@@ -3357,6 +3357,42 @@ static const struct adsp_data bengal_mpss_resource = {
+ 	.both_dumps = true,
+ };
+ 
++static const struct adsp_data blair_adsp_resource = {
++	.crash_reason_smem = 423,
++	.firmware_name = "adsp.mdt",
++	.pas_id = 1,
++	.minidump_id = 5,
++	.uses_elf64 = true,
++	.auto_boot = false,
++	.ssr_name = "lpass",
++	.sysmon_name = "adsp",
++	.ssctl_id = 0x14,
++};
++
++static const struct adsp_data blair_cdsp_resource = {
++	.crash_reason_smem = 601,
++	.firmware_name = "cdsp.mdt",
++	.pas_id = 18,
++	.minidump_id = 7,
++	.uses_elf64 = true,
++	.auto_boot = false,
++	.ssr_name = "cdsp",
++	.sysmon_name = "cdsp",
++	.ssctl_id = 0x17,
++};
++
++static const struct adsp_data blair_mpss_resource = {
++	.crash_reason_smem = 421,
++	.firmware_name = "modem.mdt",
++	.pas_id = 4,
++	.minidump_id = 3,
++	.uses_elf64 = true,
++	.auto_boot = false,
++	.ssr_name = "mpss",
++	.sysmon_name = "modem",
++	.ssctl_id = 0x12,
++};
++
+ static const struct adsp_data malabar_adsp_resource = {
+ 	.crash_reason_smem = 423,
+ 	.firmware_name = "adsp.mdt",
+@@ -3867,6 +3903,9 @@ static const struct of_device_id adsp_of_match[] = {
+ 	{ .compatible = "qcom,bengal-adsp-pas", .data = &bengal_adsp_resource},
+ 	{ .compatible = "qcom,bengal-cdsp-pas", .data = &bengal_cdsp_resource},
+ 	{ .compatible = "qcom,bengal-modem-pas", .data = &bengal_mpss_resource},
++	{ .compatible = "qcom,blair-adsp-pas", .data = &blair_adsp_resource},
++	{ .compatible = "qcom,blair-cdsp-pas", .data = &blair_cdsp_resource},
++	{ .compatible = "qcom,blair-modem-pas", .data = &blair_mpss_resource},
+ 	{ .compatible = "qcom,shikra-cdsp-pas", .data = &shikra_cdsp_resource},
+ 	{ .compatible = "qcom,shikra-modem-pas", .data = &shikra_mpss_resource},
+ 	{ .compatible = "qcom,shikra-lpaicp-pas", .data = &shikra_lpaicp_resource},

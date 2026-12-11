@@ -1,0 +1,48 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Pannacotta <cesarca0312@gmail.com>
+Date: Thu, 10 Dec 2026 20:47:36 -0600
+Subject: [PATCH 22/27] soc: qcom: drop the spinlock bug action choice
+
+Without the choice neither DEBUG_SPINLOCK_BITE_ON_BUG nor
+DEBUG_SPINLOCK_PANIC_ON_BUG can be set, so qcom_cpu_vendor_hooks is
+built without the spin_bug hook.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ drivers/soc/qcom/Kconfig | 23 -----------------------
+ 1 file changed, 23 deletions(-)
+
+diff --git a/drivers/soc/qcom/Kconfig b/drivers/soc/qcom/Kconfig
+index 84aeb97d9416..a256a5ac68c0 100644
+--- a/drivers/soc/qcom/Kconfig
++++ b/drivers/soc/qcom/Kconfig
+@@ -735,29 +735,6 @@ config QCOM_EUD
+ 	  Embedded USB Debugger (EUD).
+ 	  If unsure, say N.
+ 
+-choice
+-	prompt "Perform Action on spinlock bug"
+-	depends on DEBUG_SPINLOCK && QCOM_CPU_VENDOR_HOOKS
+-
+-	default DEBUG_SPINLOCK_BITE_ON_BUG
+-
+-	config DEBUG_SPINLOCK_BITE_ON_BUG
+-		bool "Cause a Watchdog Bite on Spinlock bug"
+-		depends on QCOM_WDT_CORE
+-		help
+-		  On a spinlock bug, cause a watchdog bite so that we can get
+-		  the precise state of the system captured at the time of spin
+-		  dump. This is mutually exclusive with the below
+-		  DEBUG_SPINLOCK_PANIC_ON_BUG config.
+-
+-	config DEBUG_SPINLOCK_PANIC_ON_BUG
+-		bool "Cause a Kernel Panic on Spinlock bug"
+-		help
+-		  On a spinlock bug, cause a kernel panic so that we can get the
+-		  complete information about the system at the time of spin dump
+-		  in the dmesg. This is mutually exclusive with the above
+-		  DEBUG_SPINLOCK_BITE_ON_BUG.
+-endchoice
+ 
+ config GH_TLMM_VM_MEM_ACCESS
+ 	tristate "Qualcomm Technologies, Inc. TLMM VM mem access driver"

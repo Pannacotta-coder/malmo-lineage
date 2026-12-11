@@ -1,0 +1,40 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: samw662 <samw662@users.noreply.github.com>
+Date: Sat, 5 Dec 2026 16:04:00 -0600
+Subject: [PATCH 13/27] pinctrl: qcom: blair: drop the per-product reserved
+ GPIO list
+
+---
+ drivers/pinctrl/qcom/pinctrl-blair.c | 15 ++++++---------
+ 1 file changed, 6 insertions(+), 9 deletions(-)
+
+diff --git a/drivers/pinctrl/qcom/pinctrl-blair.c b/drivers/pinctrl/qcom/pinctrl-blair.c
+index 1c74556e6506..c8867af84b34 100644
+--- a/drivers/pinctrl/qcom/pinctrl-blair.c
++++ b/drivers/pinctrl/qcom/pinctrl-blair.c
+@@ -1600,19 +1600,16 @@ static const struct msm_pingroup blair_groups[] = {
+ 	[163] = SDC_QDSD_PINGROUP(sdc2_data, 0x1a2000, 9, 0),
+ };
+ 
+-#ifdef CONFIG_PINCTRL_MALMO
+ /*
+-48 for audioPA
+-17 for FPS
+-*/
++ * GPIOs owned by the secure side on blair.  GPIO 17 (fingerprint IRQ) and
++ * GPIO 48 (malmo audio PA, fogos NFC VEN) are used by HLOS on every
++ * Motorola blair board, so they are not reserved here.  This list wins over
++ * the DT "qcom,gpios-reserved" property (see msm_gpio_init_valid_mask()),
++ * which on the stock base DTB still lists 17 and 48.
++ */
+ static const int blair_reserved_gpios[] = {
+ 	13, 14, 15, 16, 45, 46, 56, 57, -1
+ };
+-#else
+-static const int blair_reserved_gpios[] = {
+-	13, 14, 15, 16, 17, 45, 46, 48, 56, 57, -1
+-};
+-#endif
+ 
+ static const struct msm_gpio_wakeirq_map blair_mpm_map[] = {
+ 	{0, 84},

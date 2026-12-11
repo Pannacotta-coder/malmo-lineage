@@ -1,0 +1,69 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Pannacotta <cesarca0312@gmail.com>
+Date: Thu, 10 Dec 2026 20:47:36 -0600
+Subject: [PATCH 17/27] power: supply: add the Motorola MMI IIO channels and
+ QC3+ power classes
+
+Channel numbers are taken from the Motorola 6.1 sm6375 tree so the
+stock malmo devicetree keeps working.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../dt-bindings/iio/qti_power_supply_iio.h    | 28 +++++++++++++++++++
+ include/linux/qti_power_supply.h              |  8 ++++++
+ 2 files changed, 36 insertions(+)
+
+diff --git a/include/dt-bindings/iio/qti_power_supply_iio.h b/include/dt-bindings/iio/qti_power_supply_iio.h
+index b039264574c1..8c042f17e058 100644
+--- a/include/dt-bindings/iio/qti_power_supply_iio.h
++++ b/include/dt-bindings/iio/qti_power_supply_iio.h
+@@ -186,4 +186,32 @@
+ #define PSY_IIO_COOL_TEMP			0x8f
+ #define PSY_IIO_WARM_TEMP			0x90
+ #define PSY_IIO_FG_RESET_CLOCK			0x92
++/* Motorola MMI channels: values from the Motorola 6.1 tree (sm6375), used by the stock DT */
++#define PSY_IIO_MMI_CP_INPUT_CURRENT_NOW 0x100
++#define PSY_IIO_MMI_CP_INPUT_VOLTAGE_NOW 0x101
++#define PSY_IIO_MMI_CP_STATUS1 0x102
++#define PSY_IIO_MMI_CP_CLEAR_ERROR 0x103
++#define PSY_IIO_MMI_QC3P_POWER 0x104
++#define PSY_IIO_MMI_OTG_ENABLE 0x105
++#define PSY_IIO_INPUT_VOLTAGE_LIMIT 0x106
++#define PSY_IIO_MANUFACTURER 0x107
++#define PSY_IIO_MODEL_NAME 0x108
++#define PSY_IIO_CP_CLEAR_ERROR 0x109
++#define PSY_IIO_INPUT_CURRENT_SETTLED 0x10a
++#define PSY_IIO_QC3P_REAL_TYPE  0x10b
++#define PSY_IIO_QC3P_POWER    0x10c
++#define PSY_IIO_BATTERY_DP_DM  0x10d
++#define PSY_IIO_START_DETECTION  0x10e
++#define PSY_IIO_USB_CHARGING_ENABLED 0x10f
++#define PSY_IIO_DETECTION_READY  0x110
++#define PSY_IIO_QC3P_START_POLICY 0x111
++#define PSY_IIO_QC3P_FIRMWARE_NUM 0x112
++#define PSY_IIO_USB_TERMINATION_ENABLED 0x113
++#define PSY_IIO_START_BC12_DETECTION  0x114
++#define PSY_IIO_DETECTION_BC12_READY  0x115
++#define PSY_IIO_READ_USBIN_VOLTAGE  0x116
++#define PSY_IIO_MMI_PD_VDM_VERIFY 0x117
++#define PSY_IIO_BC12_CHG_TYPE 0x118
++#define PSY_IIO_MMI_CP_CHIP_ID 0x119
++
+ #endif /* __QTI_POWER_SUPPLY_IIO_H__ */
+diff --git a/include/linux/qti_power_supply.h b/include/linux/qti_power_supply.h
+index 2610676a4d61..fe98c315cac2 100644
+--- a/include/linux/qti_power_supply.h
++++ b/include/linux/qti_power_supply.h
+@@ -113,4 +113,12 @@ enum power_supply_typec_power_role {
+ 	QTI_POWER_SUPPLY_TYPEC_PR_SOURCE,
+ };
+ 
++/* Motorola: QC3+ power classes reported by mmi_parallel_charger_iio */
++enum mmi_qc3p_power {
++	QTI_POWER_SUPPLY_QC3P_NONE,
++	QTI_POWER_SUPPLY_QC3P_18W,
++	QTI_POWER_SUPPLY_QC3P_27W,
++	QTI_POWER_SUPPLY_QC3P_45W,
++};
++
+ #endif /* __QTI_POWER_SUPPLY_H_ */

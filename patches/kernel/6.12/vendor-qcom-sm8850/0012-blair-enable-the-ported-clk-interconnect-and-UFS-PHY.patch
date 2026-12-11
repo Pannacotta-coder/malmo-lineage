@@ -1,0 +1,111 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: samw662 <samw662@users.noreply.github.com>
+Date: Sat, 5 Dec 2026 15:49:37 -0600
+Subject: [PATCH 12/27] blair: enable the ported clk, interconnect and UFS PHY
+ drivers
+
+---
+ configs/blair_perf.bzl               | 20 +++++++++++---------
+ modules-lists/modules.list.msm.blair | 12 ++++--------
+ 2 files changed, 15 insertions(+), 17 deletions(-)
+
+diff --git a/configs/blair_perf.bzl b/configs/blair_perf.bzl
+index c71cf4503d6c..a610b0fa3d3d 100644
+--- a/configs/blair_perf.bzl
++++ b/configs/blair_perf.bzl
+@@ -6,7 +6,9 @@
+ # userspace plumbing that every LA target enables.
+ #
+ # Drivers that are ported and build today:
+-#   CONFIG_SM_GCC_BLAIR, CONFIG_PINCTRL_BLAIR
++#   CONFIG_SM_GCC_BLAIR, CONFIG_PINCTRL_BLAIR, CONFIG_SM_DISPCC_BLAIR,
++#   CONFIG_SM_GPUCC_BLAIR, CONFIG_SM_DEBUGCC_BLAIR, CONFIG_INTERCONNECT_QCOM_BLAIR,
++#   CONFIG_PHY_QCOM_UFS_V4_BLAIR
+ # Extra blair deltas taken from the 6.1 target config
+ # (arch/arm64/configs/vendor/blair_GKI.config in the Moto tree): IPCC, RPMH,
+ # RPMHPD, CLK_RPMH, COMMAND_DB, MEM_HOOKS, LLCC_PMU, SMSM, EDAC_KRYO_ARM64,
+@@ -15,17 +17,12 @@
+ #
+ # Still missing in 6.12 (uncomment when the driver lands, adding an unknown
+ # symbol here makes ddk_config fail):
+-#   CONFIG_SM_DISPCC_BLAIR      dispcc-blair   (drivers/clk/qcom, blair-clk)
+-#   CONFIG_SM_GPUCC_BLAIR       gpucc-blair    (drivers/clk/qcom, blair-clk)
+-#   CONFIG_SM_DEBUGCC_BLAIR     debugcc-blair  (drivers/clk/qcom, blair-clk)
+-#   CONFIG_INTERCONNECT_QCOM_BLAIR  qnoc-blair.ko (drivers/interconnect, blair-icc)
+-#   CONFIG_PHY_QCOM_UFS_V4_BLAIR    phy-qcom-ufs-qmp-v4-blair.ko
+-#                                   (drivers/phy/qualcomm)
+ # None of these exist for blair in 6.1 either and must be found first:
+ #   camcc-blair, videocc-blair, qpnp-power-on (INPUT_QPNP_POWER_ON),
+ #   crypto-qti-common (QTI_CRYPTO_COMMON), lpass audiocc.
+-# CONFIG_QCOM_MPM stays off like bengal: 6.12 qcom-mpm.c needs per-SoC data
+-# and base-61 has drivers/irqchip/qcom-mpm-blair.c (not ported yet).
++# Wakeup MPM: CONFIG_MPM_LEGACY builds drivers/irqchip/qcom-mpm.c, which in
++# 6.12 already matches "qcom,mpm-blair" (mpm_blair_gic_chip_data).  The
++# upstream CONFIG_QCOM_MPM (irq-qcom-mpm.c) stays off like bengal.
+ #
+ # Also dropped: CONFIG_RPMSG_QCOM_GLINK_DEBUG (bengal still carries it, but
+ # the symbol does not exist in the 6.12 Kconfig tree).
+@@ -89,6 +86,7 @@ blair_perf_config = {
+     "CONFIG_IIO": "y",
+     "CONFIG_INPUT_PM8941_PWRKEY": "m",
+     "CONFIG_INTERCONNECT_CLK": "m",
++    "CONFIG_INTERCONNECT_QCOM_BLAIR": "m",
+     "CONFIG_INTERCONNECT_QCOM_DEBUG": "m",
+     "CONFIG_INTERCONNECT_QCOM_QOS_RPM": "m",
+     "CONFIG_INTERCONNECT_QCOM_RPM": "m",
+@@ -146,6 +144,7 @@ blair_perf_config = {
+     "CONFIG_PHY_QCOM_UFS": "m",
+     "CONFIG_PHY_QCOM_UFS_QRBTC_SDM845": "m",
+     "CONFIG_PHY_QCOM_UFS_V3": "m",
++    "CONFIG_PHY_QCOM_UFS_V4_BLAIR": "m",
+     "CONFIG_PINCTRL_BLAIR": "m",
+     "CONFIG_PINCTRL_MSM": "m",
+     "CONFIG_PINCTRL_QCOM_SPMI_PMIC": "m",
+@@ -329,7 +328,10 @@ blair_perf_config = {
+     "CONFIG_SLIM_QCOM_NGD_CTRL": "m",
+     "CONFIG_SMB1355_SLAVE_CHARGER": "m",
+     "CONFIG_SMB1398_CHARGER": "m",
++    "CONFIG_SM_DEBUGCC_BLAIR": "m",
++    "CONFIG_SM_DISPCC_BLAIR": "m",
+     "CONFIG_SM_GCC_BLAIR": "m",
++    "CONFIG_SM_GPUCC_BLAIR": "m",
+     "CONFIG_SND_USB_AUDIO_QMI": "m",
+     "CONFIG_SPI_MSM_GENI": "m",
+     "CONFIG_SPMI_MSM_PMIC_ARB": "m",
+diff --git a/modules-lists/modules.list.msm.blair b/modules-lists/modules.list.msm.blair
+index 711ee8baaeeb..2a5d09bd7af8 100644
+--- a/modules-lists/modules.list.msm.blair
++++ b/modules-lists/modules.list.msm.blair
+@@ -52,6 +52,7 @@ rpmhpd.ko
+ gcc-blair.ko
+ icc-rpm.ko
+ qnoc-qos-rpm.ko
++qnoc-blair.ko
+ spmi-pmic-arb.ko
+ regmap-spmi.ko
+ qti-regmap-debugfs.ko
+@@ -91,6 +92,7 @@ ufs-qcom.ko
+ phy-qcom-ufs-qmp-v3-660.ko
+ phy-qcom-ufs-qrbtc-sdm845.ko
+ phy-qcom-ufs.ko
++phy-qcom-ufs-qmp-v4-blair.ko
+ sg.ko
+ gh_arm_drv.ko
+ gh_dbl.ko
+@@ -108,14 +110,8 @@ qseecom_proxy.ko
+ rtc-pm8xxx.ko
+ msm-poweroff.ko
+ 
+-# Pending: these .ko need their driver ported to 6.12 first (see the target
+-# report).  Uncomment them once the driver lands and the config symbol is
+-# enabled in configs/blair_perf.bzl.
+-#   qnoc-blair.ko                  drivers/interconnect/qcom/blair.c
+-#   dispcc-blair.ko                drivers/clk/qcom/dispcc-blair.c
+-#   gpucc-blair.ko                 drivers/clk/qcom/gpucc-blair.c
+-#   debugcc-blair.ko               drivers/clk/qcom/debugcc-blair.c
+-#   phy-qcom-ufs-qmp-v4-blair.ko   drivers/phy/qualcomm/phy-qcom-ufs-qmp-v4-blair.c
++# dispcc-blair.ko, gpucc-blair.ko and debugcc-blair.ko are built but load
++# from vendor_dlkm (second stage): display/GPU are not needed to mount UFS.
+ # The 6.1 list also carried clk-spmi-pmic-div.ko, qti-fixed-regulator.ko,
+ # sdhci-msm-scaling.ko, qti-regmap-debugfs.ko and the qti crypto/hwkm
+ # modules; those drivers/symbols are not wired for blair in 6.12 yet.
