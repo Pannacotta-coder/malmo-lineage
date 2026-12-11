@@ -32,7 +32,7 @@ Mirrors propios de los 7 repos de cámara/vendor de Moto (los 6 que usa la build
 [`MotoPhotoEditor`](https://github.com/Pannacotta-coder/proprietary_vendor_motorola_MotoPhotoEditor).
 
 La rama `lineage-24.0-malmo` del fork de `frameworks/base` lleva el port del SystemUI de Moto
-(chips LiveContent, barra de estado, UDFPS) que usa la ROM.
+(barra de estado, UDFPS) que usa la ROM.
 
 Los mirrors son copias de trabajo (rama `android-17`) de los repos de
 [gitlab.com/Deivid21](https://gitlab.com/Deivid21). `MotCamera4-sm6375` es multi-dispositivo y
@@ -106,7 +106,8 @@ Para compilarlo: [`scripts/build_malmo_oss.sh`](scripts/build_malmo_oss.sh) (usa
   frameworks/base, hardware/motorola, Dolby, cámara de Moto y HAL SM6375/6.1 de
   [Motorola-Sedona61](https://github.com/Motorola-Sedona61)).
 - `docs/` — bitácora completa: cámara, Dolby, TWRP, códecs, kernel, VoLTE/VoWiFi.
-- `patches/` — parches de `frameworks/base`, Dolby, cámara y CCodec usados en la ROM.
+- `patches/` — parches por proyecto: `frameworks/av` (hay que aplicarlos) y el kernel 6.12 en
+  curso. Ver [`patches/README.md`](patches/README.md).
 - `scripts/` — build de la ROM, build del kernel y descarga de assets.
 
 ## Notas
@@ -115,5 +116,5 @@ Para compilarlo: [`scripts/build_malmo_oss.sh`](scripts/build_malmo_oss.sh) (usa
   con las test keys por defecto.
 - El HAL de Sedona61 va integrado en `malmo.xml` y sustituye `hardware/qcom-caf/*` por las
   versiones 6.1 (`blair` → `QCOM_HARDWARE_VARIANT := sm6375-6.1`); sin él la ROM no arranca.
-- El `device tree` incluye `MotoLiveContentDex` (dex del port de LiveContent) y
-  `MotoStyleSystemUIOverlay`; el APK de cámara no se versiona (release asset).
+- El `device tree` incluye `MotoStyleSystemUIOverlay`; el APK de cámara no se versiona
+  (release asset).

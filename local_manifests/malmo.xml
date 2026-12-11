@@ -26,7 +26,7 @@
            path="hardware/motorola"
            remote="malmo" revision="lineage-24.0-malmo" />
 
-  <!-- frameworks/base con el port de SystemUI de Moto (chips LiveContent, UDFPS) -->
+  <!-- frameworks/base con el port de SystemUI de Moto (barra de estado, UDFPS) -->
   <remove-project name="LineageOS/android_frameworks_base" />
   <project name="android_frameworks_base"
            path="frameworks/base"
